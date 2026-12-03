@@ -6,11 +6,10 @@ Uses openpyxl (already a dependency for reading Excel draw sheets on
 import -- see importer.py) rather than adding a PDF-generation library,
 so there's nothing new to install on any OS.
 
-Ranking rules exactly match aggregate_leaderboard.xml (see
-xml_export.export_aggregate_leaderboard): scores/times are summed across
-every round in the event, more completed head always ranks above fewer
-regardless of raw total, and only entries with status == 'scored' count
-toward a rank at all. Anyone entered in the event but without a single
+Ranking comes from results.py, the same module every leaderboard uses:
+scores/times are summed across every round in the event, more completed
+head always ranks above fewer regardless of raw total, and only entries
+with status == 'scored' count toward a rank at all. Anyone entered in the event but without a single
 scored run (DNS, DQ, still pending, etc.) is listed separately per event
 rather than silently dropped, since a committee handling payouts usually
 still wants that on record.
@@ -23,6 +22,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from database import get_conn, get_setting
+import results
 import scoring
 from xml_export import _team_names
 
@@ -56,29 +56,18 @@ def _safe_sheet_title(name, used):
 
 def _event_rows(conn, event):
     """(ranked scored rows, no-qualifying-score rows) for one event,
-    aggregated across every round -- same query shape as
-    export_aggregate_leaderboard, just not limited to the live event."""
+    aggregated across every round -- same standings as
+    aggregate_leaderboard.xml, just not limited to the live event."""
     round_ids = [r["id"] for r in conn.execute(
         "SELECT id FROM rounds WHERE event_id = ?", (event["id"],)
     )]
     if not round_ids:
         return [], []
 
-    placeholders = ",".join("?" * len(round_ids))
-    scored = conn.execute(
-        f"""
-        SELECT c.id, c.name, c.hometown, c.sponsor,
-               COALESCE(pc.name, c.partner) as partner,
-               SUM(e.score_value) as total, COUNT(e.id) as head
-        FROM entries e
-        JOIN competitors c ON e.competitor_id = c.id
-        LEFT JOIN competitors pc ON c.partner_id = pc.id
-        WHERE e.round_id IN ({placeholders}) AND e.status = 'scored'
-        GROUP BY c.id
-        """,
-        round_ids,
-    ).fetchall()
+    # Ranked by results.py -- the same order every leaderboard uses.
+    scored = results.aggregate_results_for_ids(conn, round_ids, event["scoring_type"])
 
+    placeholders = ",".join("?" * len(round_ids))
     no_score = conn.execute(
         f"""
         SELECT c.name, COALESCE(pc.name, c.partner) as partner,
@@ -104,12 +93,6 @@ def _event_rows(conn, event):
             r["partner"] = ""
         for r in no_score:
             r["partner"] = ""
-
-    scoring_type = event["scoring_type"]
-    if scoring.is_timed(scoring_type):
-        scored.sort(key=lambda r: (-r["head"], r["total"]))
-    else:
-        scored.sort(key=lambda r: (-r["head"], -r["total"]))
 
     return scored, no_score
 
@@ -169,9 +152,12 @@ def _write_event_sheet(ws, rodeo_name, event, scored, no_score):
         cell.alignment = CENTER
 
     r = header_row + 1
-    for i, row in enumerate(scored, start=1):
+    for row in scored:
         full_name, _ = _team_names(row["name"], row["partner"])
-        ws.cell(row=r, column=1, value=i).alignment = CENTER
+        # Tie-aware rank ("T2") -- a committee working out payouts needs
+        # to see ties, not an arbitrary 2 and 3.
+        rank_value = results.place_label(row) if row.get("tied") else row["place"]
+        ws.cell(row=r, column=1, value=rank_value).alignment = CENTER
         ws.cell(row=r, column=2, value=full_name)
         ws.cell(row=r, column=3, value=row["hometown"])
         ws.cell(row=r, column=4, value=row["sponsor"])

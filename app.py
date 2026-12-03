@@ -15,6 +15,7 @@ from flask import Flask, render_template, request, redirect, url_for, flash, jso
 import database
 from database import get_conn, init_db, get_setting, set_setting, DEFAULT_SETTINGS
 import xml_export
+import results
 import importer
 import scoring
 import scoring_report
@@ -631,6 +632,8 @@ def event_detail(eid):
                 }
                 for seat in range(1, judge_count + 1)
             ]
+            e["judges_overridden"] = _judges_overridden(conn, e["id"], judge_count)
+            e["judges_display"] = _judges_display(conn, e["id"], judge_count)
 
     entered_ids = {e["competitor_id"] for e in entries} if current_round_key != "all" else set()
     available = []
@@ -730,6 +733,8 @@ def entry_judge_scores(eid):
         "SELECT judge_seat, rider_score, stock_score, outcome FROM judge_scores WHERE entry_id = ?",
         (eid,),
     ).fetchall()
+    overridden = _judges_overridden(conn, eid, judge_count)
+    judges_display = _judges_display(conn, eid, judge_count)
     conn.close()
     by_seat = {r["judge_seat"]: r for r in rows}
     judges = []
@@ -744,7 +749,8 @@ def entry_judge_scores(eid):
                 "outcome": r["outcome"] if r else None,
             }
         )
-    return jsonify(ok=True, judge_count=judge_count, judges=judges)
+    return jsonify(ok=True, judge_count=judge_count, judges=judges, judges_overridden=overridden,
+                   judges_display=judges_display)
 
 
 @app.route("/entries/<int:eid>/judge_scores/<int:seat>/manual_set", methods=["POST"])
@@ -806,8 +812,12 @@ def judge_score_manual_set(eid, seat):
     conn.commit()
 
     combined_rider, combined_stock = _combined_preview(conn, eid, judge_count)
+    final = _final_score_preview(conn, eid, judge_count)
+    overridden = _judges_overridden(conn, eid, judge_count)
+    judges_display = _judges_display(conn, eid, judge_count)
     conn.close()
-    return jsonify(ok=True, combined_rider=combined_rider, combined_stock=combined_stock)
+    return jsonify(ok=True, combined_rider=combined_rider, combined_stock=combined_stock, final=final,
+                   judges_overridden=overridden, judges_display=judges_display)
 
 
 @app.route("/entries/<int:eid>/judge_scores/<int:seat>/clear", methods=["POST"])
@@ -821,8 +831,89 @@ def judge_score_clear(eid, seat):
     conn.execute("DELETE FROM judge_scores WHERE entry_id = ? AND judge_seat = ?", (eid, seat))
     conn.commit()
     combined_rider, combined_stock = _combined_preview(conn, eid, judge_count)
+    final = _final_score_preview(conn, eid, judge_count)
+    overridden = _judges_overridden(conn, eid, judge_count)
+    judges_display = _judges_display(conn, eid, judge_count)
     conn.close()
-    return jsonify(ok=True, combined_rider=combined_rider, combined_stock=combined_stock)
+    return jsonify(ok=True, combined_rider=combined_rider, combined_stock=combined_stock, final=final,
+                   judges_overridden=overridden, judges_display=judges_display)
+
+
+def _final_score_preview(conn, eid, judge_count):
+    """What the entry's final score WOULD be from the judge scores entered
+    so far, for the draw sheet to fill into the final score box -- shown
+    as unsaved until the scorekeeper presses Enter (which then saves it
+    through finalize_judge_score). Nothing is written here.
+    ready=False with conflict=True means the judges called different
+    penalties, which needs a typed score instead."""
+    resolved = _resolve_judge_scores(conn, eid, judge_count)
+    if not resolved["ok"]:
+        return {"ready": False, "conflict": resolved["code"] == 409, "error": resolved["error"]}
+    pending = resolved["pending_score"]
+    return {
+        "ready": True,
+        "display": resolved["display"],
+        "status": resolved["status"],
+        "outcome": resolved["outcome"] or "",
+        "pending_display": scoring.format_number(pending, "judged") if pending is not None else "",
+    }
+
+
+def _judges_overridden(conn, eid, judge_count):
+    """True when this entry has judge scores on file but its saved final
+    score isn't what those judge scores work out to -- i.e. the
+    scorekeeper typed their own final score over them. The draw sheet
+    shows those judge scores in red (values kept) as a reminder that
+    they're being ignored and may need correcting, e.g. for the Stock
+    leaderboard, which still reads them.
+
+    Not counted as overridden: an entry with no final score yet (still
+    pending), a re-ride taken on a ride a judge flagged RR, or a
+    video-review score that was confirmed after review."""
+    entry = conn.execute(
+        "SELECT status, score_value, pending_score FROM entries WHERE id = ?", (eid,)
+    ).fetchone()
+    if not entry or entry["status"] in (None, "pending"):
+        return False
+    if not conn.execute("SELECT 1 FROM judge_scores WHERE entry_id = ? LIMIT 1", (eid,)).fetchone():
+        return False
+    resolved = _resolve_judge_scores(conn, eid, judge_count)
+    if not resolved["ok"]:
+        # Judges incomplete or calling different penalties, yet a final
+        # score was saved anyway -- it can only have been typed by hand.
+        return True
+
+    def same(a, b):
+        return a is not None and b is not None and abs(a - b) < 1e-9
+
+    status = entry["status"]
+    if resolved["status"] == "scored":
+        if resolved["outcome"] == "RR" and status == "re_ride":
+            return False
+        return not (status == "scored" and same(entry["score_value"], resolved["score_value"]))
+    if resolved["status"] == "video_review":
+        held = resolved["pending_score"]
+        if status == "video_review" and same(entry["pending_score"], held):
+            return False
+        if status == "scored" and same(entry["score_value"], held):
+            return False  # review confirmed the judges' score
+        return True
+    # A penalty code (BO, DG, MO, SLAP) from the judges.
+    return status != resolved["status"]
+
+
+def _judges_display(conn, eid, judge_count):
+    """The judges' own total for this entry as it would display (e.g.
+    "76.00", "BO", "VR 84.50"), or "" when the judge scores can't be
+    resolved yet (a seat missing, conflicting penalty calls). Labels the
+    "Use Judges" button that appears while a typed final score is
+    overriding the judges."""
+    resolved = _resolve_judge_scores(conn, eid, judge_count)
+    if not resolved["ok"]:
+        return ""
+    if resolved["status"] == "video_review":
+        return "VR " + scoring.format_number(resolved["pending_score"], "judged")
+    return resolved["display"]
 
 
 def _combined_preview(conn, eid, judge_count):
@@ -880,6 +971,8 @@ def draw_judge_scores(eid):
     entry_meta_rows = conn.execute(
         f"SELECT id, status, re_ride_taken FROM entries WHERE id IN ({placeholders})", entry_ids
     ).fetchall()
+    overridden = {entry_id: _judges_overridden(conn, entry_id, judge_count) for entry_id in entry_ids}
+    judges_display = {entry_id: _judges_display(conn, entry_id, judge_count) for entry_id in entry_ids}
     conn.close()
 
     entry_meta = {r["id"]: r for r in entry_meta_rows}
@@ -905,6 +998,8 @@ def draw_judge_scores(eid):
             "status": meta["status"] if meta else None,
             "re_ride_taken": bool(meta["re_ride_taken"]) if meta else False,
             "has_rr_flag": any(s["outcome"] == "RR" for s in seats),
+            "judges_overridden": overridden[entry_id],
+            "judges_display": judges_display[entry_id],
         }
     return jsonify(ok=True, entries=entries)
 
@@ -994,6 +1089,9 @@ def judge_scores_table(eid):
             "combined_rider": combined_rider,
             "combined_stock": combined_stock,
             "display": scoring.display_for(e["status"], e["score_value"], event["scoring_type"]),
+            "status": e["status"],
+            "judges_overridden": _judges_overridden(conn, e["id"], judge_count),
+            "judges_display": _judges_display(conn, e["id"], judge_count),
         })
     conn.close()
 
@@ -1008,6 +1106,85 @@ def judge_scores_table(eid):
         judge_outcomes=_judge_outcomes(),
         judge_outcomes_no_rider=_judge_outcomes_no_rider_score(),
     )
+
+
+def _resolve_judge_scores(conn, eid, judge_count):
+    """What this entry's judge submissions work out to under the judging
+    rules, WITHOUT writing anything -- the one place those rules live, so
+    Finalize (which saves the result) and the draw sheet's manual-entry
+    auto-fill (which only previews it until Enter is pressed) can never
+    work out different totals. See finalize_judge_score for the rules.
+
+    Returns {"ok": False, "error": ..., "code": http_status} when the
+    scores can't be resolved yet (a seat missing, conflicting penalty
+    calls), else {"ok": True, "status", "score_value", "pending_score",
+    "display", "outcome"}."""
+    judge_rows = conn.execute(
+        "SELECT judge_seat, rider_score, stock_score, outcome FROM judge_scores WHERE entry_id = ?", (eid,)
+    ).fetchall()
+    by_seat = {r["judge_seat"]: r for r in judge_rows}
+
+    missing = [s for s in range(1, judge_count + 1) if s not in by_seat]
+    if missing:
+        got = judge_count - len(missing)
+        return {"ok": False, "code": 400, "error": f"Not all judges have submitted yet ({got} of {judge_count})."}
+
+    # Only look at judges who actually called a penalty -- a judge who
+    # simply gave a numeric score isn't "disagreeing," they just didn't
+    # see anything worth flagging.
+    distinct_outcomes = {by_seat[s]["outcome"] for s in range(1, judge_count + 1) if by_seat[s]["outcome"]}
+    if len(distinct_outcomes) > 1:
+        names = _judge_names()
+        parts = [f"{names[s]}: {by_seat[s]['outcome']}" for s in range(1, judge_count + 1) if by_seat[s]["outcome"]]
+        return {
+            "ok": False, "code": 409,
+            "error": "Judges called different penalties (" + "; ".join(parts) + ") -- enter the score manually.",
+        }
+
+    outcome = next(iter(distinct_outcomes), None)
+    if outcome and outcome in _judge_outcomes_no_rider_score():
+        # This penalty overrules -- any numeric scores other judges gave
+        # for this ride are set aside in favor of the penalty call.
+        status = scoring.TOKEN_MAP[outcome][0]
+        return {
+            "ok": True, "status": status, "score_value": None, "pending_score": None,
+            "display": scoring.display_for(status, None, "judged"), "outcome": outcome,
+        }
+
+    # No penalty call at all, or every flagged judge only flagged
+    # Re-Ride or VR (both still carry a real score) -- combine
+    # rider+stock normally. Each judge's rider+stock are added
+    # together first, then those per-judge totals are summed (2
+    # judges) or summed-then-halved (4) -- exactly how a directly-
+    # typed judged score already works.
+    totals_by_seat = {}
+    for s in range(1, judge_count + 1):
+        jr = by_seat[s]
+        if jr["rider_score"] is None or jr["stock_score"] is None:
+            return {"ok": False, "code": 400, "error": "Missing a rider or stock score."}
+        totals_by_seat[s] = jr["rider_score"] + jr["stock_score"]
+    combined = scoring.combine_scores_by_seat(totals_by_seat, judge_count)
+    if combined is None:
+        return {"ok": False, "code": 400, "error": "Could not compute a combined score."}
+
+    if outcome == "VR":
+        # Unlike RR (fully scored immediately, with an OPTIONAL
+        # later "give it up"), VR defaults to NOT counting yet --
+        # the computed score sits in pending_score, held back from
+        # score_value/the leaderboard, until the scorekeeper
+        # confirms the review didn't change anything (see
+        # resolve_video_review). A review often does confirm the
+        # score as given, but sometimes doesn't, and nobody should
+        # have to remember to walk back a number that's already
+        # gone out on the leaderboard or broadcast.
+        return {
+            "ok": True, "status": "video_review", "score_value": None, "pending_score": combined,
+            "display": scoring.display_for("video_review", None, "judged"), "outcome": outcome,
+        }
+    return {
+        "ok": True, "status": "scored", "score_value": combined, "pending_score": None,
+        "display": scoring.format_number(combined, "judged"), "outcome": outcome,
+    }
 
 
 @app.route("/entries/<int:eid>/finalize_judge_score", methods=["POST"])
@@ -1037,94 +1214,24 @@ def finalize_judge_score(eid):
         conn.close()
         return jsonify(ok=False, error="Entry not found."), 404
 
-    judge_rows = conn.execute(
-        "SELECT judge_seat, rider_score, stock_score, outcome FROM judge_scores WHERE entry_id = ?", (eid,)
-    ).fetchall()
-    by_seat = {r["judge_seat"]: r for r in judge_rows}
-
-    missing = [s for s in range(1, judge_count + 1) if s not in by_seat]
-    if missing:
+    resolved = _resolve_judge_scores(conn, eid, judge_count)
+    if not resolved["ok"]:
         conn.close()
-        got = judge_count - len(missing)
-        return jsonify(ok=False, error=f"Not all judges have submitted yet ({got} of {judge_count})."), 400
+        return jsonify(ok=False, error=resolved["error"]), resolved["code"]
 
-    # Only look at judges who actually called a penalty -- a judge who
-    # simply gave a numeric score isn't "disagreeing," they just didn't
-    # see anything worth flagging.
-    distinct_outcomes = {by_seat[s]["outcome"] for s in range(1, judge_count + 1) if by_seat[s]["outcome"]}
-    if len(distinct_outcomes) > 1:
-        conn.close()
-        names = _judge_names()
-        parts = [f"{names[s]}: {by_seat[s]['outcome']}" for s in range(1, judge_count + 1) if by_seat[s]["outcome"]]
-        return jsonify(
-            ok=False,
-            error="Judges called different penalties (" + "; ".join(parts) + ") -- enter the score manually.",
-        ), 409
-
-    outcome = next(iter(distinct_outcomes), None)
-    if outcome and outcome in _judge_outcomes_no_rider_score():
-        # This penalty overrules -- any numeric scores other judges gave
-        # for this ride are set aside in favor of the penalty call.
-        status = scoring.TOKEN_MAP[outcome][0]
-        conn.execute(
-            """UPDATE entries SET status = ?, score_value = NULL, penalty = 0, re_ride_taken = 0,
-               pending_score = NULL, updated_at = datetime('now') WHERE id = ?""",
-            (status, eid),
-        )
-        display = scoring.display_for(status, None, "judged")
-    else:
-        # No penalty call at all, or every flagged judge only flagged
-        # Re-Ride or VR (both still carry a real score) -- combine
-        # rider+stock normally. Each judge's rider+stock are added
-        # together first, then those per-judge totals are summed (2
-        # judges) or summed-then-halved (4) -- exactly how a directly-
-        # typed judged score already works. re_ride_taken resets to 0
-        # here too -- (re-)finalizing establishes the current official
-        # score, which supersedes any earlier "took the re-ride"
-        # decision (this is also how a mistaken "Take Re-Ride" click
-        # gets undone: just finalize again).
-        totals_by_seat = {}
-        for s in range(1, judge_count + 1):
-            jr = by_seat[s]
-            if jr["rider_score"] is None or jr["stock_score"] is None:
-                conn.close()
-                return jsonify(ok=False, error="Missing a rider or stock score."), 400
-            totals_by_seat[s] = jr["rider_score"] + jr["stock_score"]
-        combined = scoring.combine_scores_by_seat(totals_by_seat, judge_count)
-        if combined is None:
-            conn.close()
-            return jsonify(ok=False, error="Could not compute a combined score."), 400
-
-        if outcome == "VR":
-            # Unlike RR (fully scored immediately, with an OPTIONAL
-            # later "give it up"), VR defaults to NOT counting yet --
-            # the computed score sits in pending_score, held back from
-            # score_value/the leaderboard, until the scorekeeper
-            # confirms the review didn't change anything (see
-            # resolve_video_review). A review often does confirm the
-            # score as given, but sometimes doesn't, and nobody should
-            # have to remember to walk back a number that's already
-            # gone out on the leaderboard or broadcast.
-            status = "video_review"
-            conn.execute(
-                """UPDATE entries SET status = 'video_review', score_value = NULL, pending_score = ?,
-                   penalty = 0, re_ride_taken = 0, updated_at = datetime('now') WHERE id = ?""",
-                (combined, eid),
-            )
-            display = scoring.display_for("video_review", None, "judged")
-        else:
-            status = "scored"
-            conn.execute(
-                """UPDATE entries SET status = 'scored', score_value = ?, penalty = 0, re_ride_taken = 0,
-                   pending_score = NULL, updated_at = datetime('now') WHERE id = ?""",
-                (combined, eid),
-            )
-            display = scoring.format_number(combined, "judged")
-
+    # re_ride_taken resets to 0 on every finalize -- (re-)finalizing
+    # establishes the current official score, which supersedes any
+    # earlier "took the re-ride" decision (this is also how a mistaken
+    # "Take Re-Ride" click gets undone: just finalize again).
+    conn.execute(
+        """UPDATE entries SET status = ?, score_value = ?, pending_score = ?, penalty = 0,
+           re_ride_taken = 0, updated_at = datetime('now') WHERE id = ?""",
+        (resolved["status"], resolved["score_value"], resolved["pending_score"], eid),
+    )
     conn.commit()
     conn.close()
     xml_export.export_all()
-    return jsonify(ok=True, display=display, status=status, outcome=outcome)
+    return jsonify(ok=True, display=resolved["display"], status=resolved["status"], outcome=resolved["outcome"])
 
 
 @app.route("/entries/<int:eid>/resolve_video_review", methods=["POST"])
@@ -1661,6 +1768,12 @@ def quick_score(eid):
             (parsed["status"], parsed["score_value"], eid),
         )
     conn.commit()
+    # Typing a final score by hand on a judged event can leave the judges'
+    # own marks unused -- the draw sheet shows them in red when it does.
+    judges_overridden = (
+        _judges_overridden(conn, eid, _judge_count()) if row["scoring_type"] == "judged" else False
+    )
+    judges_display = _judges_display(conn, eid, _judge_count()) if row["scoring_type"] == "judged" else ""
     conn.close()
     xml_export.export_all()
     return jsonify(
@@ -1669,6 +1782,8 @@ def quick_score(eid):
         label=scoring.STATUS_LABELS.get(parsed["status"], parsed["status"]),
         display=display,
         penalty_note=penalty_note,
+        judges_overridden=judges_overridden,
+        judges_display=judges_display,
     )
 
 
@@ -2451,25 +2566,9 @@ def _round_board_rows(conn, round_ids, scoring_type, is_team, limit=None):
     _combine_team_hometowns above) rather than just the header's own.
     Shared by the Leaderboards page and the Announcer Screen so the two
     can't drift apart on this again."""
-    if not round_ids:
-        return []
-    order = scoring.sort_order(scoring_type)
-    placeholders = ",".join("?" * len(round_ids))
-    query = f"""
-        SELECT e.score_value, c.name, c.hometown,
-               COALESCE(pc.name, c.partner) as partner,
-               pc.hometown as partner_hometown
-        FROM entries e
-        JOIN competitors c ON e.competitor_id = c.id
-        LEFT JOIN competitors pc ON c.partner_id = pc.id
-        WHERE e.round_id IN ({placeholders}) AND e.status = 'scored'
-        ORDER BY e.score_value {order}
-    """
-    params = list(round_ids)
+    rows = results.round_results_for_ids(conn, round_ids, scoring_type)
     if limit:
-        query += " LIMIT ?"
-        params.append(limit)
-    rows = conn.execute(query, params).fetchall()
+        rows = rows[:limit]
     result = []
     for r in rows:
         display_name, _ = xml_export._team_names(r["name"], r["partner"] if is_team else "")
@@ -2477,6 +2576,7 @@ def _round_board_rows(conn, round_ids, scoring_type, is_team, limit=None):
         result.append({
             "name": display_name, "hometown": display_hometown,
             "display": scoring.format_number(r["score_value"], scoring_type),
+            "rank": results.place_label(r),  # tie-aware: "T1", "T1", "3"
         })
     return result
 
@@ -2487,26 +2587,7 @@ def _aggregate_board_rows(conn, round_ids, scoring_type, is_team, limit=None):
     the same more-head-always-outranks-fewer-head ranking rule used
     everywhere else aggregate standings are computed (see
     xml_export.export_aggregate_leaderboard)."""
-    if not round_ids:
-        return []
-    placeholders = ",".join("?" * len(round_ids))
-    rows = conn.execute(
-        f"""
-        SELECT c.name, c.hometown, COALESCE(pc.name, c.partner) as partner,
-               pc.hometown as partner_hometown,
-               SUM(e.score_value) as total, COUNT(e.id) as head
-        FROM entries e
-        JOIN competitors c ON e.competitor_id = c.id
-        LEFT JOIN competitors pc ON c.partner_id = pc.id
-        WHERE e.round_id IN ({placeholders}) AND e.status = 'scored'
-        GROUP BY c.id
-        """,
-        round_ids,
-    ).fetchall()
-    if scoring.is_timed(scoring_type):
-        rows = sorted(rows, key=lambda r: (-r["head"], r["total"]))
-    else:
-        rows = sorted(rows, key=lambda r: (-r["head"], -r["total"]))
+    rows = results.aggregate_results_for_ids(conn, round_ids, scoring_type)
     if limit:
         rows = rows[:limit]
     result = []
@@ -2514,7 +2595,10 @@ def _aggregate_board_rows(conn, round_ids, scoring_type, is_team, limit=None):
         display_name, _ = xml_export._team_names(r["name"], r["partner"] if is_team else "")
         display_hometown = _combine_team_hometowns(r["hometown"], r["partner_hometown"] if is_team else "")
         total_str = scoring.format_number(r["total"], scoring_type)
-        result.append({"name": display_name, "hometown": display_hometown, "display": f"{total_str}/{r['head']}"})
+        result.append({
+            "name": display_name, "hometown": display_hometown, "display": f"{total_str}/{r['head']}",
+            "rank": results.place_label(r),  # tie-aware: "T1", "T1", "3"
+        })
     return result
 
 
@@ -2590,28 +2674,17 @@ ANNOUNCER_STOCK_TOP_N = 5
 
 def _aggregate_standings(conn, event_id):
     """Current completed-head/score totals per competitor for this event,
-    plus whichever row currently leads (most head, tie-broken by highest
-    total). Shared by every "what does this contestant need to take the
-    lead" computation (Announcer Screen, Current Contestant panel) so
-    scanning a whole round doesn't re-run this query once per entry.
-    Returns (rows, leader) -- leader is None if nobody's scored yet."""
-    round_ids = [r["id"] for r in conn.execute("SELECT id FROM rounds WHERE event_id = ?", (event_id,))]
-    if not round_ids:
-        return [], None
-    placeholders = ",".join("?" * len(round_ids))
-    rows = conn.execute(
-        f"""
-        SELECT competitor_id, SUM(score_value) as total, COUNT(*) as head
-        FROM entries
-        WHERE round_id IN ({placeholders}) AND status = 'scored'
-        GROUP BY competitor_id
-        """,
-        round_ids,
-    ).fetchall()
-    if not rows:
-        return rows, None
-    leader = sorted(rows, key=lambda r: (-r["head"], -r["total"]))[0]
-    return rows, leader
+    plus whichever row currently leads (most head, then best total) --
+    straight from results.py, so "To Lead" always chases the same leader
+    the aggregate leaderboard shows. Shared by every "what does this
+    contestant need to take the lead" computation (Announcer Screen,
+    Current Contestant panel) so scanning a whole round doesn't re-run
+    this once per entry. Returns (rows, leader) -- leader is None if
+    nobody's scored yet."""
+    event = conn.execute("SELECT scoring_type FROM events WHERE id = ?", (event_id,)).fetchone()
+    scoring_type = event["scoring_type"] if event else "judged"
+    rows = results.aggregate_results(conn, event_id, scoring_type)
+    return rows, results.leader(rows)
 
 
 def _to_lead_for(rows, leader, scoring_type, competitor_id, entry_status, judge_count):
@@ -2749,6 +2822,9 @@ def _announcer_judge_breakdown(conn):
         (row["entry_id"],),
     ).fetchall()
     by_seat = {jr["judge_seat"]: jr for jr in judge_rows}
+    # Same red "being ignored" marking as the draw sheet: these marks
+    # aren't what the official score came from (it was typed by hand).
+    ignored = _judges_overridden(conn, row["entry_id"], judge_count)
 
     breakdown = []
     for seat in range(1, judge_count + 1):
@@ -2759,6 +2835,7 @@ def _announcer_judge_breakdown(conn):
             "rider_display": scoring.format_number(jr["rider_score"], "judged") if jr and jr["rider_score"] is not None else "",
             "stock_display": scoring.format_number(jr["stock_score"], "judged") if jr and jr["stock_score"] is not None else "",
             "outcome": _judge_outcomes().get(jr["outcome"], "") if jr and jr["outcome"] else "",
+            "ignored": ignored and jr is not None,
         })
     return breakdown
 

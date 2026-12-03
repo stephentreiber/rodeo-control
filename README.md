@@ -326,6 +326,17 @@ competitor. The numbered fields specifically can't be truly unlimited
 still caps them at 20 while leaving the CR-joined fields genuinely
 unlimited.
 
+### Ties
+
+Competitors with exactly the same score (and, on the aggregate board, the
+same number of head) share a placing, and every rank field shows it: `rank`,
+`all_ranks` and `rank_1`, `rank_2`, ... on both leaderboards read `1`, `T2`,
+`T2`, `4`, and Who's Up's `round_rank` / `aggregate_rank` read e.g. `T2nd`.
+Rank fields are text, so a template shouldn't treat them as numbers. Tied
+competitors are always listed in the same order, so a board never
+reshuffles between refreshes. The Leaderboards page, Announcer Screen, Who's
+Up page and the final scoring report all show ties the same way.
+
 Files are written atomically (written to a temp file, then swapped in), so
 your graphics software will never catch a half-written file. Every tag
 described above is always present in the file, even before you've set

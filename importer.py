@@ -313,11 +313,11 @@ _HEADER_LINE = re.compile(r"^(EVENT|PERFORMANCE|SLACK\s+PERF)\b", re.IGNORECASE)
 
 
 def _split_text_line(line):
-    """Turns one line of OCR'd PDF text into cell values. Real (non-OCR)
-    PDF text goes through the more reliable coordinate-based path below
-    instead (see _split_words_by_gap) -- OCR output has no word
-    coordinates at all, just a flat string, so this space-counting
-    fallback is only ever reached for a scanned/image page. These
+    """Turns one line of flat text into cell values. Last-resort fallback
+    only: both real PDF text and OCR'd pages normally go through the
+    coordinate-based path instead (see _rows_from_word_lines). This is
+    reached only if pdfplumber can't produce a word list for a page that
+    does have text. These
     source draw sheets use literal "|" column separators even in their
     plain-text renderings (matching the HTML version), so that's the
     primary split. Failing that, fixed-width sheets (e.g. the CPRA
@@ -367,7 +367,7 @@ def _typical_word_gap(word_lines):
     """The median horizontal gap between consecutive words across every
     multi-word line on the page -- a stand-in for "how wide is one
     ordinary space in this document," used as the baseline a real
-    column gutter has to clearly exceed (see _split_words_by_gap).
+    column gutter has to clearly exceed (see _gutter_threshold).
     Computed once for the whole page (not per line) since a single
     short line doesn't have enough gaps of its own to give a reliable
     estimate, and a genuine word-spacing rhythm is consistent across an
@@ -382,41 +382,150 @@ def _typical_word_gap(word_lines):
     return gaps[len(gaps) // 2]
 
 
-def _split_words_by_gap(words, typical_gap):
-    """Splits one line's words into cells using each word's actual
-    x-coordinate rather than counting spaces in already-rendered text --
-    this is what correctly separates columns even when a long name or
-    hometown leaves little or no visible gap before the next column in
-    the rendered text (see parse_pdf_draw_sheet's docstring). The words'
-    real positions on the page never actually overlap even when
-    extract_text()'s character-grid rendering makes it look like they
-    do, so working from the coordinates directly sidesteps the problem
-    at its source instead of trying to out-guess a lossy text
-    conversion.
-
-    A column break is any gap meaningfully wider than this page's
+def _gutter_threshold(typical_gap):
+    """A column gutter is any gap meaningfully wider than this page's
     typical word-to-word spacing (see _typical_word_gap) -- 2.2x (or at
-    least 6 points more, for a very tight typical_gap) is generous
-    enough to tolerate a slightly-wider-than-usual space without
-    mistaking it for a real column gutter, while still catching genuine
-    gutters, which in every sample sheet seen so far are 3x+ the
-    ordinary word spacing."""
+    least 6 points more, for a very tight typical_gap) tolerates a
+    slightly-wider-than-usual space without mistaking it for a gutter."""
+    return max(typical_gap * 2.2, typical_gap + 6)
+
+
+def _learn_column_anchors(word_lines, typical_gap):
+    """Finds the x-position where each column after the first starts, by
+    looking at where the numbered competitor rows break on a wide gap.
+
+    Fixed-width draw sheets (e.g. the CPRA format) start every column at
+    the same x on every row -- LOCALE and STOCK sit at identical
+    positions down the whole page. Most rows have a clear wide gap
+    before each column, so those rows reveal where the columns are; the
+    anchors then let _split_words_into_cells split the few rows where a
+    long name or hometown leaves almost no gap at all.
+
+    A position only counts as a column if at least half the numbered
+    rows (and at least 3) break there, so one odd row can't invent a
+    column. Returns [] when there aren't enough numbered rows to learn
+    from, in which case splitting falls back to gaps alone."""
+    threshold = _gutter_threshold(typical_gap)
+    merge_tol = max(typical_gap / 2, 2.0)
+    counts = {}
+    numbered_rows = 0
+    for words in word_lines:
+        if not words or not words[0]["text"].isdigit():
+            continue
+        numbered_rows += 1
+        seen = set()
+        for a, b in zip(words, words[1:]):
+            if b["x0"] - a["x1"] > threshold:
+                x = b["x0"]
+                key = next((k for k in counts if abs(k - x) <= merge_tol), x)
+                if key not in seen:
+                    counts[key] = counts.get(key, 0) + 1
+                    seen.add(key)
+    if numbered_rows < 3:
+        return []
+    needed = max(3, numbered_rows * 0.5)
+    return sorted(k for k, c in counts.items() if c >= needed)
+
+
+def _split_words_into_cells(words, typical_gap, anchors=()):
+    """Splits one line's words into cells using each word's actual
+    x-coordinate rather than counting spaces in already-rendered text.
+    extract_text()'s character-grid rendering can collapse a genuine
+    column gutter to a single space once a long name or hometown eats
+    most of it, but the words' real positions on the page never
+    overlap, so working from the coordinates sidesteps that.
+
+    A new cell starts before a word when either:
+      - the gap before it is wider than a normal space (see
+        _gutter_threshold), or
+      - it is the first word at or past a learned column anchor (see
+        _learn_column_anchors) -- this catches a column that starts
+        only one ordinary space after the previous column's text.
+    """
     if not words:
         return []
     if len(words) == 1:
         return [words[0]["text"]]
-    threshold = max(typical_gap * 2.2, typical_gap + 6)
+    threshold = _gutter_threshold(typical_gap)
+    # Half a space of slack: a word starting a hair left of the anchor
+    # (rounding, kerning) still counts as starting that column.
+    tol = typical_gap / 2
     cells = []
     current = [words[0]["text"]]
-    for i in range(len(words) - 1):
-        gap = words[i + 1]["x0"] - words[i]["x1"]
-        if gap > threshold:
+    for a, b in zip(words, words[1:]):
+        gap = b["x0"] - a["x1"]
+        crosses_anchor = any(a["x0"] < anchor - tol <= b["x0"] for anchor in anchors)
+        if gap > threshold or crosses_anchor:
             cells.append(" ".join(current))
-            current = [words[i + 1]["text"]]
+            current = [b["text"]]
         else:
-            current.append(words[i + 1]["text"])
+            current.append(b["text"])
     cells.append(" ".join(current))
     return cells
+
+
+def _line_pitch(word_lines):
+    """The usual vertical distance from one line to the next on this page
+    (the median), used to spot blank separator rows: any step clearly
+    bigger than this means one or more empty lines sat in between."""
+    steps = [
+        b[0]["top"] - a[0]["top"]
+        for a, b in zip(word_lines, word_lines[1:])
+        if b[0]["top"] - a[0]["top"] > 0
+    ]
+    if not steps:
+        return None
+    steps.sort()
+    return steps[len(steps) // 2]
+
+
+# Report furniture printed on every page of CPRA-style PDF listings. None
+# of it is draw data, so it's dropped before row classification instead
+# of piling up as "skipped row" warnings on the review screen.
+_BOILERPLATE_LINES = [
+    # Page header: "11:09:27 21 Jul 2025 ... PAGE 1". The page number is
+    # not required to be digits because OCR often misreads it ("PAGE i").
+    re.compile(r"^\d{1,2}:\d{2}:\d{2}\b.*\bPAGE\b", re.IGNORECASE),
+    re.compile(r"^\(RM\d+\)", re.IGNORECASE),                               # report ID line
+    re.compile(r"^CONTESTANT\b", re.IGNORECASE),                            # column header row
+    re.compile(r"^\*+\s*END OF REPORT\s*\*+$", re.IGNORECASE),
+]
+
+
+def _is_boilerplate(line_text):
+    line_text = _clean(line_text)
+    return any(p.match(line_text) for p in _BOILERPLATE_LINES)
+
+
+def _rows_from_word_lines(word_lines):
+    """Turns one page's positioned words (already grouped into lines, each
+    sorted left to right) into the row/cell shape _parse_draw_rows
+    expects. Shared by real PDF text (pdfplumber word boxes) and scanned
+    pages (Tesseract word boxes), so both get the same column logic.
+
+    Blank separator rows are inferred from vertical spacing: a step
+    clearly bigger than the page's usual line pitch means an empty line
+    sat in between."""
+    rows = []
+    typical_gap = _typical_word_gap(word_lines)
+    anchors = _learn_column_anchors(word_lines, typical_gap)
+    pitch = _line_pitch(word_lines)
+    prev_top = None
+    for line_words in word_lines:
+        top = line_words[0]["top"]
+        if pitch and prev_top is not None and top - prev_top > pitch * 1.5:
+            rows.append([])
+        prev_top = top
+        full_text = " ".join(w["text"] for w in line_words)
+        if _is_boilerplate(full_text):
+            continue
+        if "|" in full_text:
+            rows.append([c.strip() for c in full_text.split("|")])
+        elif _HEADER_LINE.match(full_text):
+            rows.append([full_text])
+        else:
+            rows.append(_split_words_into_cells(line_words, typical_gap, anchors))
+    return rows
 
 
 def parse_pdf_draw_sheet(file_bytes):
@@ -439,8 +548,8 @@ def parse_pdf_draw_sheet(file_bytes):
                 if len(text.strip()) < 20:
                     # Little to no extractable text -- likely a scanned
                     # image page. Fall back to OCR for this page only.
-                    ocr_text = _ocr_pdf_page(file_bytes, page_num)
-                    if ocr_text is None:
+                    ocr_lines = _ocr_pdf_page(file_bytes, page_num)
+                    if ocr_lines is None:
                         return {
                             "events": [],
                             "warnings": [
@@ -450,51 +559,35 @@ def parse_pdf_draw_sheet(file_bytes):
                             ],
                         }
                     ocr_pages.append(page_num)
-                    for line in ocr_text.splitlines():
-                        rows.append(_split_text_line(line))
+                    rows.extend(_rows_from_word_lines(ocr_lines))
                     rows.append([])
                     continue
 
-                # Real (non-OCR) text: split columns by each word's actual
-                # x-coordinate rather than by counting spaces in the
-                # rendered text -- layout=True's character-grid rendering
-                # can collapse a genuine column gutter down to a single
-                # space once a long name/hometown eats most of it, even
-                # though the words' real positions on the page never
-                # actually overlap. Falls back to the old space-counting
-                # behavior (_split_text_line) if pdfplumber can't produce
-                # a usable word list for some reason, or if a given text
-                # line's word count doesn't line up with expectation --
-                # never lets a coordinate-extraction hiccup take down the
+                # Real (non-OCR) text: work entirely from pdfplumber's word
+                # coordinates. Columns are split by each word's actual
+                # x-position (see _split_words_into_cells), and blank
+                # separator rows are found from the vertical spacing
+                # between lines (see _line_pitch). The layout text is NOT
+                # paired up line-by-line with the word lines: its blank
+                # lines don't follow the spacing consistently, so pairing
+                # by count could silently shift rows. Falls back to the
+                # old space-counting split (_split_text_line) if
+                # pdfplumber can't produce a usable word list, so a
+                # coordinate-extraction hiccup never takes down the
                 # whole page's import.
-                text_lines = text.splitlines()
                 try:
                     words = page.extract_words(use_text_flow=False, keep_blank_chars=False)
                     word_lines = _group_words_into_lines(words)
                 except Exception:
                     word_lines = None
 
-                if word_lines is None:
-                    for line in text_lines:
+                if not word_lines:
+                    for line in text.splitlines():
+                        if _is_boilerplate(line):
+                            continue
                         rows.append(_split_text_line(line))
                 else:
-                    typical_gap = _typical_word_gap(word_lines)
-                    word_line_iter = iter(word_lines)
-                    for line in text_lines:
-                        if not line.strip():
-                            rows.append([])
-                            continue
-                        line_words = next(word_line_iter, None)
-                        if line_words is None:
-                            rows.append(_split_text_line(line))
-                            continue
-                        full_text = " ".join(w["text"] for w in line_words)
-                        if "|" in full_text:
-                            rows.append([c.strip() for c in full_text.split("|")])
-                        elif _HEADER_LINE.match(full_text):
-                            rows.append([full_text])
-                        else:
-                            rows.append(_split_words_by_gap(line_words, typical_gap))
+                    rows.extend(_rows_from_word_lines(word_lines))
                 rows.append([])  # blank separator between pages, mirrors blank rows in the source
     except Exception as exc:
         return {"events": [], "warnings": [f"Could not read that PDF: {exc}"]}
@@ -512,11 +605,21 @@ def parse_pdf_draw_sheet(file_bytes):
 
 
 def _ocr_pdf_page(file_bytes, page_num):
-    """Rasterizes a single PDF page and runs Tesseract OCR on it. Returns
-    None (rather than raising) if either Poppler (needed to rasterize the
-    page) or the Tesseract binary itself isn't installed on this machine,
-    so the caller can give a clear one-time-setup message instead of a
-    crash."""
+    """Rasterizes a single PDF page and runs Tesseract OCR on it, returning
+    positioned words grouped into lines (the same shape
+    _group_words_into_lines produces for real PDF text) so scanned pages
+    go through the same coordinate-based column splitting.
+
+    Uses --psm 6 ("one uniform block of text"): Tesseract's default page
+    segmentation treats each column of a draw sheet as its own block and
+    reads them one after another (all names, then all hometowns, then
+    all stock), which destroys the rows. Lines come from Tesseract's own
+    block/paragraph/line numbering.
+
+    Returns None (rather than raising) if either Poppler (needed to
+    rasterize the page) or the Tesseract binary itself isn't installed on
+    this machine, so the caller can give a clear one-time-setup message
+    instead of a crash."""
     try:
         import pytesseract
         from pdf2image import convert_from_bytes
@@ -530,6 +633,26 @@ def _ocr_pdf_page(file_bytes, page_num):
     if not images:
         return None
     try:
-        return pytesseract.image_to_string(images[0])
+        data = pytesseract.image_to_data(
+            images[0], config="--psm 6", output_type=pytesseract.Output.DICT
+        )
     except pytesseract.TesseractNotFoundError:
         return None
+
+    lines = {}
+    for i, text in enumerate(data["text"]):
+        text = (text or "").strip()
+        if not text:
+            continue
+        key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
+        lines.setdefault(key, []).append(
+            {
+                "text": text,
+                "x0": data["left"][i],
+                "x1": data["left"][i] + data["width"][i],
+                "top": data["top"][i],
+            }
+        )
+    word_lines = [sorted(ws, key=lambda w: w["x0"]) for ws in lines.values()]
+    word_lines.sort(key=lambda ws: min(w["top"] for w in ws))
+    return word_lines

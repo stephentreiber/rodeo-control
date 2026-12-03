@@ -5,6 +5,7 @@ import xml.dom.minidom as minidom
 from database import get_conn, get_setting, set_setting
 import scoring
 import importer
+import results
 
 # Placeholder swapped for the literal "&#13;" (carriage return) character
 # reference right before writing to disk. A raw CR character in .text would
@@ -56,7 +57,8 @@ def _add_all_fields(root, rows, score_for):
     there's no partner)."""
     limited = _limited_rows(rows)
     team_names = [_team_names(r["name"], r["partner"]) for r in limited]
-    _sub(root, "all_ranks", join_with_cr([str(i) for i in range(1, len(limited) + 1)]))
+    # Tie-aware: tied competitors share a placing ("1", "T2", "T2", "4").
+    _sub(root, "all_ranks", join_with_cr([results.place_label(r) for r in limited]))
     _sub(root, "all_names", join_with_cr([n[0] for n in team_names]))
     _sub(root, "all_lastnames", join_with_cr([n[1] for n in team_names]))
     _sub(root, "all_scores", join_with_cr([score_for(r) for r in limited]))
@@ -89,7 +91,7 @@ def _add_numbered_fields(root, rows, score_for):
         if i <= len(limited):
             r = limited[i - 1]
             full_name, last_name = _team_names(r["name"], r["partner"])
-            _sub(root, f"rank_{i}", i)
+            _sub(root, f"rank_{i}", results.place_label(r))  # tie-aware: "T2"
             _sub(root, f"name_{i}", full_name)
             _sub(root, f"lastname_{i}", last_name)
             _sub(root, f"score_{i}", score_for(r))
@@ -176,82 +178,33 @@ def _format_score(value, scoring_type):
     return _format_number(value, scoring_type)
 
 
-def _ordinal(n):
-    if 10 <= n % 100 <= 20:
-        suffix = "th"
-    else:
-        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
-    return f"{n}{suffix}"
-
-
 def _compute_ranks(conn, event_id, round_number, competitor_id, scoring_type):
-    """Returns (round_rank, aggregate_rank) as ordinal strings ("2nd"), or
-    "" if the competitor doesn't have a scored entry to rank yet."""
-    order = scoring.sort_order(scoring_type)
-
+    """Returns (round_rank, aggregate_rank) as tie-aware ordinals ("2nd",
+    or "T2nd" when tied), or "" if the competitor doesn't have a scored
+    entry to rank yet. Both come from results.py, so they always agree
+    with the leaderboards -- including the aggregate rule that more
+    completed head ranks above fewer."""
     round_rank = ""
     if round_number is not None:
-        round_ids = [
-            r["id"] for r in conn.execute(
-                "SELECT id FROM rounds WHERE event_id = ? AND round_number = ?",
-                (event_id, round_number),
-            )
-        ]
-        if round_ids:
-            placeholders = ",".join("?" * len(round_ids))
-            rows = conn.execute(
-                f"""
-                SELECT competitor_id FROM entries
-                WHERE round_id IN ({placeholders}) AND status = 'scored'
-                ORDER BY score_value {order}
-                """,
-                round_ids,
-            ).fetchall()
-            for i, r in enumerate(rows, start=1):
-                if r["competitor_id"] == competitor_id:
-                    round_rank = _ordinal(i)
-                    break
+        mine = results.find(results.round_results(conn, event_id, round_number, scoring_type), competitor_id)
+        if mine:
+            round_rank = results.place_ordinal(mine)
 
     agg_rank = ""
-    all_round_ids = [r["id"] for r in conn.execute("SELECT id FROM rounds WHERE event_id = ?", (event_id,))]
-    if all_round_ids:
-        placeholders = ",".join("?" * len(all_round_ids))
-        rows = conn.execute(
-            f"""
-            SELECT competitor_id, SUM(score_value) as total FROM entries
-            WHERE round_id IN ({placeholders}) AND status = 'scored'
-            GROUP BY competitor_id
-            ORDER BY total {order}
-            """,
-            all_round_ids,
-        ).fetchall()
-        for i, r in enumerate(rows, start=1):
-            if r["competitor_id"] == competitor_id:
-                agg_rank = _ordinal(i)
-                break
-
+    mine = results.find(results.aggregate_results(conn, event_id, scoring_type), competitor_id)
+    if mine:
+        agg_rank = results.place_ordinal(mine)
     return round_rank, agg_rank
 
 
 def _compute_aggregate_display(conn, event_id, competitor_id, scoring_type):
     """Returns 'total/head' (e.g. '186/2') for this competitor across every
     scored entry in the event, or "" if they haven't scored yet."""
-    all_round_ids = [r["id"] for r in conn.execute("SELECT id FROM rounds WHERE event_id = ?", (event_id,))]
-    if not all_round_ids:
+    mine = results.find(results.aggregate_results(conn, event_id, scoring_type), competitor_id)
+    if not mine or not mine["head"] or mine["total"] is None:
         return ""
-    placeholders = ",".join("?" * len(all_round_ids))
-    row = conn.execute(
-        f"""
-        SELECT SUM(score_value) as total, COUNT(*) as head
-        FROM entries
-        WHERE round_id IN ({placeholders}) AND status = 'scored' AND competitor_id = ?
-        """,
-        all_round_ids + [competitor_id],
-    ).fetchone()
-    if not row or not row["head"] or row["total"] is None:
-        return ""
-    total_str = scoring.format_number(row["total"], scoring_type)
-    return f"{total_str}/{row['head']}"
+    total_str = scoring.format_number(mine["total"], scoring_type)
+    return f"{total_str}/{mine['head']}"
 
 
 def _time_plus_penalty(status, score_value, penalty, scoring_type, fallback_display):
@@ -379,28 +332,7 @@ def export_round_leaderboard():
 
     if event_row:
         scoring_type = event_row["scoring_type"]
-        round_ids = [
-            r["id"] for r in conn.execute(
-                "SELECT id FROM rounds WHERE event_id = ? AND round_number = ?",
-                (event_id, round_number),
-            )
-        ]
-        if round_ids:
-            order = scoring.sort_order(scoring_type)
-            placeholders = ",".join("?" * len(round_ids))
-            rows = conn.execute(
-                f"""
-                SELECT e.score_value, e.status, c.name, c.hometown, c.sponsor,
-                       COALESCE(pc.name, c.partner) as partner,
-                       COALESCE(e.draw_animal, '') as draw_animal
-                FROM entries e
-                JOIN competitors c ON e.competitor_id = c.id
-                LEFT JOIN competitors pc ON c.partner_id = pc.id
-                WHERE e.round_id IN ({placeholders}) AND e.status = 'scored'
-                ORDER BY e.score_value {order}
-                """,
-                round_ids,
-            ).fetchall()
+        rows = results.round_results(conn, event_id, round_number, scoring_type)
 
     conn.close()
 
@@ -431,10 +363,10 @@ def export_round_leaderboard():
     _add_all_fields(root, rows, lambda r: _format_score(r["score_value"], scoring_type))
     _add_numbered_fields(root, rows, lambda r: _format_score(r["score_value"], scoring_type))
 
-    for i, r in enumerate(rows, start=1):
+    for r in rows:
         full_names, last_names = _team_names(r["name"], r["partner"])
         entry_el = ET.SubElement(root, "entry")
-        _sub(entry_el, "rank", i)
+        _sub(entry_el, "rank", results.place_label(r))  # tie-aware: "T2"
         _sub(entry_el, "name", r["name"])
         _sub(entry_el, "hometown", r["hometown"])
         _sub(entry_el, "sponsor", r["sponsor"])
@@ -464,22 +396,7 @@ def export_aggregate_leaderboard():
 
     if event_row:
         scoring_type = event_row["scoring_type"]
-        round_ids = [r["id"] for r in conn.execute("SELECT id FROM rounds WHERE event_id = ?", (event_id,))]
-        if round_ids:
-            placeholders = ",".join("?" * len(round_ids))
-            rows = conn.execute(
-                f"""
-                SELECT c.id, c.name, c.hometown, c.sponsor,
-                       COALESCE(pc.name, c.partner) as partner,
-                       SUM(e.score_value) as total, COUNT(e.id) as head
-                FROM entries e
-                JOIN competitors c ON e.competitor_id = c.id
-                LEFT JOIN competitors pc ON c.partner_id = pc.id
-                WHERE e.round_id IN ({placeholders}) AND e.status = 'scored'
-                GROUP BY c.id
-                """,
-                round_ids,
-            ).fetchall()
+        rows = results.aggregate_results(conn, event_id, scoring_type)
 
     conn.close()
 
@@ -499,15 +416,9 @@ def export_aggregate_leaderboard():
     # length, since a leaderboard has as many rows as there are scores.
     root.set("event", event_row["name"] if event_row else "")
 
-    # More head completed always ranks ahead of fewer head, regardless of
-    # raw total -- a rider who's been on 2 head has done more than one who's
-    # only been on 1, even if that 1 run's time/score looks better on paper.
-    # Only within the same head count does the total decide the order.
-    if scoring.is_timed(scoring_type):
-        rows = sorted(rows, key=lambda r: (-r["head"], r["total"]))
-    else:
-        rows = sorted(rows, key=lambda r: (-r["head"], -r["total"]))
-
+    # Already ordered by results.aggregate_results: more completed head
+    # always ranks ahead of fewer head; the total only decides within the
+    # same head count.
     _add_all_fields(
         root, rows,
         lambda r: f"{_format_number(r['total'], scoring_type)}/{r['head']}",
@@ -517,10 +428,10 @@ def export_aggregate_leaderboard():
         lambda r: f"{_format_number(r['total'], scoring_type)}/{r['head']}",
     )
 
-    for i, r in enumerate(rows, start=1):
+    for r in rows:
         full_names, last_names = _team_names(r["name"], r["partner"])
         entry_el = ET.SubElement(root, "entry")
-        _sub(entry_el, "rank", i)
+        _sub(entry_el, "rank", results.place_label(r))  # tie-aware: "T2"
         _sub(entry_el, "name", r["name"])
         _sub(entry_el, "hometown", r["hometown"])
         _sub(entry_el, "sponsor", r["sponsor"])

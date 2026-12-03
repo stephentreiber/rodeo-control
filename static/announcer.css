@@ -240,3 +240,9 @@ html, body {
 .announcer-board-score { flex: 0 0 auto; font-weight: 700; color: var(--announcer-text); font-variant-numeric: tabular-nums; }
 
 .announcer-stock-sub { color: var(--announcer-text-muted); font-size: 0.85em; display: block; }
+
+/* Judge marks the official score doesn't come from (typed by hand) --
+   same red "being ignored" marking as the draw sheet. */
+.announcer-judge-card.announcer-judge-ignored { border-color: #e5484d; }
+.announcer-judge-card.announcer-judge-ignored .announcer-judge-marks span,
+.announcer-judge-card.announcer-judge-ignored .announcer-judge-outcome { color: #ff6b6b; }

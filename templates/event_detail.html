@@ -96,6 +96,8 @@
     <div class="cp-judges-grid" id="cp-judges-grid"></div>
     <div class="cp-finalize-row">
       <button type="button" id="cp-finalize-btn" class="cp-finalize-btn" disabled>Finalize Score</button>
+      <button type="button" id="cp-use-judges-btn" class="cp-finalize-btn cp-use-judges-btn" style="display:none;"
+              title="Replace the typed final score with the judges' own total.">Use Judges</button>
       <p id="cp-finalize-status" class="cp-finalize-status"></p>
       <button type="button" id="cp-take-rr-btn" class="cp-finalize-btn cp-take-rr-btn" style="display:none;">Take Re-Ride</button>
       <button type="button" id="cp-resolve-vr-btn" class="cp-finalize-btn cp-resolve-vr-btn" style="display:none;">Confirm Score</button>
@@ -164,14 +166,14 @@
         <div class="judge-score-inputs">
           <div class="judge-stack">
             <label class="judge-stack-label" title="Rider score">R</label>
-            <input type="number" class="draw-judge-rider" min="1" max="25" step="0.5"
+            <input type="number" class="draw-judge-rider{{ ' judge-overridden' if e.judges_overridden }}" min="1" max="25" step="0.5"
                    value="{{ s.rider_score if s.rider_score is not none else '' }}"
                    data-entry-id="{{ e.id }}" data-seat="{{ s.seat }}"
                    {{ 'disabled' if s.outcome in no_rider_score_outcomes }}>
           </div>
           <div class="judge-stack">
             <label class="judge-stack-label" title="Stock score">S</label>
-            <input type="number" class="draw-judge-stock" min="1" max="25" step="0.5"
+            <input type="number" class="draw-judge-stock{{ ' judge-overridden' if e.judges_overridden }}" min="1" max="25" step="0.5"
                    value="{{ s.stock_score if s.stock_score is not none else '' }}"
                    data-entry-id="{{ e.id }}" data-seat="{{ s.seat }}">
           </div>
@@ -218,7 +220,11 @@
       {% endif %}
       {% if is_judged_event %}
       <button type="button" class="tiny draw-finalize-btn" data-entry-id="{{ e.id }}"
-              title="Combines every judge's rider+stock score above into this entry's official score.">Finalize</button>
+              title="Saves the score in the box. If nothing's been typed, saves the judges' total.">Finalize</button>
+      <button type="button" class="tiny draw-use-judges-btn" data-entry-id="{{ e.id }}"
+              data-judges-display="{{ e.judges_display }}"
+              title="Replace the typed final score with the judges' own total."
+              {{ ('style="display:none;"' if not (e.judges_overridden and e.judges_display) else '')|safe }}>Use Judges{{ ': ' ~ e.judges_display if e.judges_display }}</button>
       <span class="draw-finalize-status" id="draw-finalize-status-{{ e.id }}"></span>
       {% endif %}
 
@@ -553,20 +559,58 @@ function cpRenderJudgesGrid(data, entryId) {
     } else {
       body = `<span class="cp-judge-nums">${Number(j.rider_score).toFixed(1)} / ${Number(j.stock_score).toFixed(1)}</span>`;
     }
-    html += `<div class="cp-judge-card${j.submitted ? '' : ' cp-judge-card-waiting'}">`
+    // Same red "being ignored" marking as the draw sheet's judge inputs
+    // (see setDrawJudgesOverridden): the saved final score was typed by
+    // hand, so these marks aren't what it came from.
+    const ignored = data.judges_overridden && j.submitted;
+    html += `<div class="cp-judge-card${j.submitted ? '' : ' cp-judge-card-waiting'}${ignored ? ' cp-judge-card-ignored' : ''}"`
+          + (ignored ? ' title="Not used: the final score was entered by hand."' : '') + '>'
           + `<div class="cp-judge-seat">${CP_JUDGE_NAMES[j.seat] || ('Judge ' + j.seat)}</div>${body}</div>`;
   });
   grid.innerHTML = html;
 
+  CP_LAST_JUDGE_DATA = { data, entryId };
+  cpUpdateFinalizeButton();
+}
+
+// Finalize saves whatever is in the panel's score box -- a typed score
+// as typed, otherwise the judges' total. While a saved typed score is
+// overriding the judges, Finalize has nothing to do and "Use Judges"
+// appears as the (confirmed) way back to the judges' total. Same rules
+// as the draw sheet's own Finalize / Use Judges buttons.
+var CP_LAST_JUDGE_DATA = null;
+function cpUpdateFinalizeButton() {
   const finalizeBtn = document.getElementById('cp-finalize-btn');
   const finalizeStatus = document.getElementById('cp-finalize-status');
-  if (finalizeBtn) {
-    const evalResult = cpEvaluateJudges(data);
-    finalizeBtn.disabled = !evalResult.canFinalize;
-    finalizeBtn.textContent = evalResult.label;
-    finalizeBtn.dataset.entryId = entryId;
-    if (finalizeStatus) finalizeStatus.textContent = evalResult.status;
+  const useBtn = document.getElementById('cp-use-judges-btn');
+  if (!finalizeBtn || !CP_LAST_JUDGE_DATA) return;
+  const { data, entryId } = CP_LAST_JUDGE_DATA;
+  const input = document.getElementById('cp-score-input');
+  const typedValue = input ? input.value.trim() : '';
+  const typed = cpInputDirty && typedValue !== '';
+  finalizeBtn.dataset.entryId = entryId;
+  if (useBtn) {
+    useBtn.dataset.entryId = entryId;
+    useBtn.dataset.judgesDisplay = (data && data.judges_display) || '';
+    useBtn.textContent = useBtn.dataset.judgesDisplay ? `Use Judges: ${useBtn.dataset.judgesDisplay}` : 'Use Judges';
+    useBtn.style.display = (data && data.judges_overridden && data.judges_display && !typed) ? '' : 'none';
   }
+  if (typed) {
+    finalizeBtn.disabled = false;
+    finalizeBtn.textContent = `Finalize: ${typedValue}`;
+    if (finalizeStatus) finalizeStatus.textContent = '';
+    return;
+  }
+  if (data && data.judges_overridden) {
+    finalizeBtn.disabled = true;
+    finalizeBtn.textContent = 'Finalize Score';
+    if (finalizeStatus) finalizeStatus.textContent = 'Judge scores ignored -- final score entered by hand.';
+    return;
+  }
+  const evalResult = cpEvaluateJudges(data);
+  finalizeBtn.disabled = !evalResult.canFinalize;
+  finalizeBtn.textContent = evalResult.label;
+  if (finalizeStatus) finalizeStatus.textContent = evalResult.status;
 }
 
 // Decides whether the judges are in full agreement, and what Finalize
@@ -609,7 +653,10 @@ function cpEvaluateJudges(data) {
   // (which still carries a real score) -- combine rider+stock together
   // per judge, same as the official score everywhere else in the app.
   const values = data.judges.map(j => Number(j.rider_score) + Number(j.stock_score));
-  const combined = data.judge_count === 2 ? (values[0] + values[1]) : (values.reduce((a, b) => a + b, 0) / values.length);
+  // 2 judges: summed. 4 judges: summed, then halved -- same as the
+  // server (scoring.combine_scores_by_seat), not divided by 4.
+  const sum = values.reduce((a, b) => a + b, 0);
+  const combined = data.judge_count === 2 ? sum : sum / 2;
   const flag = outcome ? ` (${CP_JUDGE_OUTCOME_LABELS[outcome] || outcome})` : '';
   return { canFinalize: true, label: `Finalize: ${combined.toFixed(2)}${flag}`, status: '' };
 }
@@ -674,10 +721,16 @@ function cpPollTimedPenalty() {
       }
 
       // Always update the matching draw-sheet row, regardless of which
-      // entry the panel happens to be showing at the moment.
+      // entry the panel happens to be showing at the moment -- except
+      // never overwrite that row's box while it holds something unsaved
+      // (an auto-filled total waiting for Enter, or a value being typed),
+      // same rule as the panel's own box above.
       const rowInput = document.getElementById('score-' + entryId);
       if (rowInput) {
-        rowInput.value = data.display;
+        const rowUnsaved = rowInput.dataset.autofill !== undefined
+          || rowInput.dataset.dirty === '1'
+          || document.activeElement === rowInput;
+        if (!rowUnsaved) markRowSaved(rowInput, data.display);
         const row = rowInput.closest('tr');
         if (row) row.className = row.className.replace(/row-\S+/, '').trim() + ' row-' + data.status;
       }
@@ -779,12 +832,18 @@ function cpSaveScore() {
       if (noteEl) noteEl.textContent = data.penalty_note || '';
       const rowInput = document.getElementById('score-' + entryId);
       if (rowInput) {
-        rowInput.value = data.display;
+        markRowSaved(rowInput, data.display);
         const row = rowInput.closest('tr');
         if (row) row.className = row.className.replace(/row-\S+/, '').trim() + ' row-' + data.status;
       }
       const rowNoteEl = document.getElementById('penalty-note-' + entryId);
       if (rowNoteEl) rowNoteEl.textContent = data.penalty_note || '';
+      // setDrawJudgesOverridden is defined further down this file; both
+      // script blocks have finished loading long before anyone types.
+      if (typeof setDrawJudgesOverridden === 'function') {
+        setDrawJudgesOverridden(entryId, data.judges_overridden, data.judges_display);
+      }
+      cpUpdateFinalizeButton();
       return true;
     } else {
       input.classList.add('input-error');
@@ -829,7 +888,7 @@ function cpApplyPenalty(entryId, amount) {
         CP_ENTRIES[idx].penalty_note = data.penalty_note || '';
       }
       const rowInput = document.getElementById('score-' + entryId);
-      if (rowInput) rowInput.value = data.display;
+      if (rowInput) markRowSaved(rowInput, data.display);
       const rowNoteEl = document.getElementById('penalty-note-' + entryId);
       if (rowNoteEl) rowNoteEl.textContent = data.penalty_note || '';
       return true;
@@ -860,7 +919,7 @@ if (document.getElementById('contestant-panel')) {
 
   const cpScoreInput = document.getElementById('cp-score-input');
   cpScoreInput.addEventListener('focus', function() { cpScoreInput.select(); });
-  cpScoreInput.addEventListener('input', function() { cpInputDirty = true; });
+  cpScoreInput.addEventListener('input', function() { cpInputDirty = true; cpUpdateFinalizeButton(); });
   cpScoreInput.addEventListener('keydown', function(e) {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -930,10 +989,11 @@ if (document.getElementById('contestant-panel')) {
 
   const cpFinalizeBtn = document.getElementById('cp-finalize-btn');
   if (cpFinalizeBtn) {
-    cpFinalizeBtn.addEventListener('click', function() {
-      const entryId = cpFinalizeBtn.dataset.entryId;
+    // Saves the judges' total as the official score (see
+    // finalize_judge_score). Used by Finalize when nothing's been typed,
+    // and by "Use Judges" (after confirming) to replace a typed score.
+    function cpFinalizeFromJudges(entryId) {
       const statusEl = document.getElementById('cp-finalize-status');
-      if (!entryId) return;
       const entry = CP_ENTRIES.find(x => String(x.id) === String(entryId));
       if (entry && entry.status === 're_ride') {
         if (!confirm('This ride currently shows Re-Ride Taken. Finalizing again will undo that and restore the original score computed from the judges\' marks instead. Continue?')) {
@@ -963,7 +1023,7 @@ if (document.getElementById('contestant-panel')) {
             }
             const rowInput = document.getElementById('score-' + entryId);
             if (rowInput) {
-              rowInput.value = data.display;
+              markRowSaved(rowInput, data.display);
               const row = rowInput.closest('tr');
               if (row) row.className = row.className.replace(/row-\S+/, '').trim() + ' row-' + data.status;
               // ensureTableTakeRrButton is defined further down this file
@@ -986,7 +1046,33 @@ if (document.getElementById('contestant-panel')) {
           if (statusEl) statusEl.textContent = 'Could not reach the server — check your connection.';
           cpFinalizeBtn.disabled = false;
         });
+    }
+
+    cpFinalizeBtn.addEventListener('click', function() {
+      const entryId = cpFinalizeBtn.dataset.entryId;
+      if (!entryId) return;
+      const input = document.getElementById('cp-score-input');
+      if (cpInputDirty && input && input.value.trim() !== '') {
+        // A typed score -- Finalize saves exactly what was typed.
+        cpFinalizeBtn.disabled = true;
+        cpSaveScore().then(() => { cpPollJudges(); });
+        return;
+      }
+      cpFinalizeFromJudges(entryId);
     });
+
+    const cpUseJudgesBtn = document.getElementById('cp-use-judges-btn');
+    if (cpUseJudgesBtn) {
+      cpUseJudgesBtn.addEventListener('click', function() {
+        const entryId = cpUseJudgesBtn.dataset.entryId;
+        if (!entryId) return;
+        const input = document.getElementById('cp-score-input');
+        const current = input ? input.value : '';
+        const judges = cpUseJudgesBtn.dataset.judgesDisplay || "the judges' total";
+        if (!confirm(`Replace the typed score ${current} with the judges' ${judges}?`)) return;
+        cpFinalizeFromJudges(entryId);
+      });
+    }
 
     const cpTakeRrBtn = document.getElementById('cp-take-rr-btn');
     if (cpTakeRrBtn) {
@@ -1013,7 +1099,7 @@ if (document.getElementById('contestant-panel')) {
               }
               const rowInput = document.getElementById('score-' + entryId);
               if (rowInput) {
-                rowInput.value = data.display;
+                markRowSaved(rowInput, data.display);
                 const row = rowInput.closest('tr');
                 if (row) {
                   row.className = row.className.replace(/row-\S+/, '').trim() + ' row-' + data.status;
@@ -1057,7 +1143,7 @@ if (document.getElementById('contestant-panel')) {
             }
             const rowInput = document.getElementById('score-' + entryId);
             if (rowInput) {
-              rowInput.value = data.display;
+              markRowSaved(rowInput, data.display);
               const row = rowInput.closest('tr');
               if (row) {
                 row.className = row.className.replace(/row-\S+/, '').trim() + ' row-' + data.status;
@@ -1123,8 +1209,12 @@ function saveScore(input) {
     if (data.ok) {
       input.classList.remove('input-error');
       if (errorLabel) errorLabel.textContent = '';
+      clearDrawAutofill(input);
       input.value = data.display;
       input.dataset.dirty = '';
+      input.dataset.savedDisplay = data.display;
+      setDrawJudgesOverridden(entryId, data.judges_overridden, data.judges_display);
+      if (document.getElementById('draw-finalize-status-' + entryId)) updateDrawFinalizeState(entryId);
       row.className = row.className.replace(/row-\S+/, '').trim() + ' row-' + data.status;
       input.classList.add('input-saved');
       setTimeout(() => input.classList.remove('input-saved'), 700);
@@ -1287,8 +1377,14 @@ document.querySelectorAll('.edit-field').forEach(input => {
 // time and wipe the raw/penalty breakdown.
 document.querySelectorAll('.score-input:not(.cp-score-input)').forEach(input => {
   input.dataset.dirty = '';
+  input.dataset.savedDisplay = input.value;
   input.dataset.stagedPenalty = '0';
-  input.addEventListener('input', function() { input.dataset.dirty = '1'; });
+  input.addEventListener('input', function() {
+    input.dataset.dirty = '1';
+    if (document.querySelector(`.draw-finalize-btn[data-entry-id="${input.dataset.entryId}"]`)) {
+      updateDrawFinalizeState(input.dataset.entryId);
+    }
+  });
   input.addEventListener('keydown', function(e) {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -1309,6 +1405,12 @@ document.querySelectorAll('.score-input:not(.cp-score-input)').forEach(input => 
         // change at all. Skip the save, but still move on -- that's the
         // same feel as tabbing past a row that needs no correction.
         advanceToNextRow();
+        return;
+      }
+      if (input.dataset.autofill !== undefined && input.value.trim() === input.dataset.autofill) {
+        // Untouched auto-filled total from the judges' marks -- save it
+        // through Finalize so the judging rules (and Video Review) apply.
+        finalizeDrawEntry(input.dataset.entryId).then(ok => { if (ok) advanceToNextRow(); });
         return;
       }
       saveScore(input).then(ok => {
@@ -1385,7 +1487,7 @@ document.addEventListener('click', function(e) {
       if (data.ok) {
         const rowInput = document.getElementById('score-' + entryId);
         if (rowInput) {
-          rowInput.value = data.display;
+          markRowSaved(rowInput, data.display);
           const row = rowInput.closest('tr');
           if (row) row.className = row.className.replace(/row-\S+/, '').trim() + ' row-' + data.status;
         }
@@ -1418,7 +1520,7 @@ document.addEventListener('click', function(e) {
       if (data.ok) {
         const rowInput = document.getElementById('score-' + entryId);
         if (rowInput) {
-          rowInput.value = data.display;
+          markRowSaved(rowInput, data.display);
           const row = rowInput.closest('tr');
           if (row) row.className = row.className.replace(/row-\S+/, '').trim() + ' row-' + data.status;
         }
@@ -1516,9 +1618,76 @@ function saveDrawJudgeCell(entryId, seat) {
         setTimeout(() => inp.classList.remove('input-saved'), 700);
       });
       outcome.dataset.pendingSave = '';
-      updateDrawFinalizeState(entryId);
+      setDrawJudgesOverridden(entryId, data.judges_overridden, data.judges_display);
+      applyDrawFinalPreview(entryId, data.final);
     })
     .catch(() => { [rider, stock].forEach(inp => inp.classList.add('input-error')); });
+}
+
+// ---------- Auto-fill the final score from manual judge scores ----------
+// Once every judge seat has a score, the row's final score box fills in
+// with what the judging rules work out to (see _final_score_preview on
+// the server: 2 judges summed, 4 summed then halved, a BO/DG/MO/SLAP
+// call overrules the numbers, VR holds the score for review). It is NOT
+// saved yet -- the box is outlined as unsaved until Enter is pressed,
+// which then saves it through Finalize (see the score box's Enter
+// handler). Changing any judge's score later refills it the same way.
+// Typing a different value over it and pressing Enter saves the typed
+// value instead, as a manual override, same as before.
+// Every place a SAVED score lands in a row's final score box goes
+// through here, so the box's saved value is always known (for reverting
+// an auto-fill whose judge scores were cleared) and any unsaved
+// auto-fill outline is dropped once something real has been saved.
+function markRowSaved(input, display) {
+  if (!input) return;
+  clearDrawAutofill(input);
+  input.value = display;
+  input.dataset.savedDisplay = display;
+  input.dataset.dirty = '';
+}
+
+// Per-row message for the status line under Finalize that the 3s poll
+// must not overwrite (see updateDrawFinalizeState).
+const DRAW_FINAL_NOTES = {};
+
+function clearDrawAutofill(input) {
+  if (!input) return;
+  delete input.dataset.autofill;
+  input.classList.remove('input-autofill');
+  delete DRAW_FINAL_NOTES[input.dataset.entryId];
+}
+
+function applyDrawFinalPreview(entryId, final) {
+  const input = document.getElementById('score-' + entryId);
+  const status = document.getElementById('draw-finalize-status-' + entryId);
+  if (!input || !final) return;
+  if (!final.ready) {
+    if (input.dataset.autofill !== undefined) {
+      // A judge score was cleared after the box was auto-filled -- the
+      // unsaved total no longer applies, so put back what's saved.
+      clearDrawAutofill(input);
+      input.value = input.dataset.savedDisplay || '';
+      input.dataset.dirty = '';
+    }
+    if (final.conflict) DRAW_FINAL_NOTES[entryId] = final.error;
+    else delete DRAW_FINAL_NOTES[entryId];
+    updateDrawFinalizeState(entryId);
+    return;
+  }
+  delete DRAW_FINAL_NOTES[entryId];
+  const row = input.closest('tr');
+  const alreadySaved = input.dataset.autofill === undefined
+    && input.value === final.display
+    && row && row.classList.contains('row-' + final.status);
+  if (alreadySaved) { updateDrawFinalizeState(entryId); return; }
+  input.value = final.display;
+  input.dataset.dirty = '1';
+  input.dataset.autofill = final.display;
+  input.classList.add('input-autofill');
+  DRAW_FINAL_NOTES[entryId] = final.status === 'video_review'
+    ? `Video review: ${final.pending_display} will be held for review. Press Enter to save.`
+    : 'New total from judges -- press Enter to save.';
+  updateDrawFinalizeState(entryId);
 }
 
 // Enables the row's Finalize button only once every judge seat has a
@@ -1536,8 +1705,51 @@ function updateDrawFinalizeState(entryId) {
   const allFilled = riders.length > 0
     && Array.from(riders).every(inp => inp.value !== '' || inp.disabled)
     && Array.from(stocks).every(inp => inp.value !== '');
-  btn.disabled = !allFilled;
-  if (status) status.textContent = allFilled ? '' : 'Waiting on judge scores above.';
+  // Finalize saves whatever's in the score box, so a typed score enables
+  // it even before any judge is in.
+  const boxEl = document.getElementById('score-' + entryId);
+  const typed = !!boxEl && boxEl.dataset.dirty === '1' && boxEl.value.trim() !== '';
+  btn.disabled = !(allFilled || typed);
+  if (!status) return;
+  // Priority: a pending auto-fill / conflict note (see applyDrawFinalPreview),
+  // then the "judges ignored" reminder, then the waiting hint. Runs on
+  // every 3s poll, so it must never wipe a more important message.
+  const box = document.getElementById('score-' + entryId);
+  if (DRAW_FINAL_NOTES[entryId]) {
+    status.textContent = DRAW_FINAL_NOTES[entryId];
+  } else if (box && box.dataset.judgesOverridden === '1') {
+    status.textContent = 'Judge scores ignored -- final score entered by hand.';
+  } else {
+    status.textContent = (allFilled || typed) ? '' : 'Waiting on judge scores above.';
+  }
+}
+
+// Judge scores the saved final score doesn't come from (the scorekeeper
+// typed their own) -- shown in red, values kept, as a reminder they're
+// being ignored and may need correcting (the Stock leaderboard still
+// reads them). Worked out on the server (see _judges_overridden).
+function setDrawJudgesOverridden(entryId, overridden, judgesDisplay) {
+  if (overridden === undefined || overridden === null) return;
+  // "Use Judges: 76.00" -- the way back to the judges' total while a
+  // typed score is overriding them (Finalize itself saves what's typed).
+  const useBtn = document.querySelector(`.draw-use-judges-btn[data-entry-id="${entryId}"]`);
+  if (useBtn) {
+    if (judgesDisplay !== undefined) useBtn.dataset.judgesDisplay = judgesDisplay || '';
+    const d = useBtn.dataset.judgesDisplay;
+    useBtn.textContent = d ? `Use Judges: ${d}` : 'Use Judges';
+    useBtn.style.display = (overridden && d) ? '' : 'none';
+  }
+  const box = document.getElementById('score-' + entryId);
+  if (box) box.dataset.judgesOverridden = overridden ? '1' : '';
+  document.querySelectorAll(
+    `.draw-judge-rider[data-entry-id="${entryId}"], .draw-judge-stock[data-entry-id="${entryId}"]`
+  ).forEach(inp => {
+    inp.classList.toggle('judge-overridden', !!overridden);
+    inp.title = overridden
+      ? 'Not used: the final score was entered by hand. Correct this if it matters (e.g. stock scores).'
+      : '';
+  });
+  updateDrawFinalizeState(entryId);
 }
 
 // Enter (numpad or main) advances straight to the next judge score field
@@ -1567,7 +1779,11 @@ document.querySelectorAll('.draw-judge-rider, .draw-judge-stock').forEach(input 
   });
 });
 
-document.querySelectorAll('.draw-finalize-btn').forEach(btn => updateDrawFinalizeState(btn.dataset.entryId));
+document.querySelectorAll('.draw-finalize-btn').forEach(btn => {
+  const entryId = btn.dataset.entryId;
+  const overridden = !!document.querySelector(`.draw-judge-stock.judge-overridden[data-entry-id="${entryId}"]`);
+  setDrawJudgesOverridden(entryId, overridden);
+});
 
 // Keeps every visible judge cell in sync with submissions coming in from
 // judges' own devices, not just edits made directly on this page --
@@ -1613,7 +1829,7 @@ function pollDrawJudgeScores() {
       Object.keys(data.entries).forEach(entryId => {
         const entryData = data.entries[entryId];
         entryData.seats.forEach(seatData => applyDrawJudgeSeatData(entryId, seatData));
-        updateDrawFinalizeState(entryId);
+        setDrawJudgesOverridden(entryId, entryData.judges_overridden, entryData.judges_display);
         // Catches a judge calling Re-Ride from their own device with
         // nobody having clicked anything on this page at all -- the
         // table's Take RR button should still show up on its own,
@@ -1699,7 +1915,8 @@ document.addEventListener('click', function(e) {
         if (stock) { stock.value = ''; stock.classList.remove('input-error', 'input-saved'); }
         if (outcome) { outcome.value = ''; outcome.dataset.pendingSave = ''; }
         if (penBtn) { penBtn.textContent = 'PEN.'; penBtn.classList.remove('draw-judge-pen-active'); }
-        updateDrawFinalizeState(entryId);
+        setDrawJudgesOverridden(entryId, data.judges_overridden, data.judges_display);
+        applyDrawFinalPreview(entryId, data.final);
       })
       .catch(() => alert('Could not reach the server -- that score may not be cleared.'));
     return;
@@ -1708,40 +1925,92 @@ document.addEventListener('click', function(e) {
   if (!e.target.closest('.draw-judge-pen-menu')) closeAllDrawPenMenus();
 });
 
-document.addEventListener('click', function(e) {
-  const btn = e.target.closest('.draw-finalize-btn');
-  if (!btn) return;
-  const entryId = btn.dataset.entryId;
-  const row = btn.closest('tr');
+// Saves an entry's official score from its judges' marks (see
+// finalize_judge_score). Shared by the row's Finalize button and by
+// pressing Enter on an auto-filled final score (see applyDrawFinalPreview),
+// so both go through exactly the same judging rules -- including holding
+// a Video Review score back as pending. Resolves true on success.
+function finalizeDrawEntry(entryId) {
+  const btn = document.querySelector(`.draw-finalize-btn[data-entry-id="${entryId}"]`);
+  const rowInput = document.getElementById('score-' + entryId);
+  const row = rowInput ? rowInput.closest('tr') : null;
   if (row && row.classList.contains('row-re_ride')) {
     if (!confirm('This ride currently shows Re-Ride Taken. Finalizing again will undo that and restore the original score computed from the judges\' marks instead. Continue?')) {
-      return;
+      return Promise.resolve(false);
     }
   }
   const status = document.getElementById('draw-finalize-status-' + entryId);
-  btn.disabled = true;
-  fetch(`/entries/${entryId}/finalize_judge_score`, { method: 'POST' })
+  if (btn) btn.disabled = true;
+  return fetch(`/entries/${entryId}/finalize_judge_score`, { method: 'POST' })
     .then(r => r.json())
     .then(data => {
       if (!data.ok) {
         if (status) status.textContent = data.error || 'Could not finalize.';
         updateDrawFinalizeState(entryId);
-        return;
+        return false;
       }
-      const rowInput = document.getElementById('score-' + entryId);
       if (rowInput) {
-        rowInput.value = data.display;
-        const row = rowInput.closest('tr');
+        clearDrawAutofill(rowInput);
+        markRowSaved(rowInput, data.display);
+        rowInput.dataset.dirty = '';
+        rowInput.dataset.savedDisplay = data.display;
+        rowInput.classList.add('input-saved');
+        setTimeout(() => rowInput.classList.remove('input-saved'), 700);
         if (row) row.className = row.className.replace(/row-\S+/, '').trim() + ' row-' + data.status;
       }
       ensureTableTakeRrButton(entryId, data.outcome === 'RR');
-      if (status) status.textContent = 'Finalized.';
+      setDrawJudgesOverridden(entryId, false);
+      if (status) status.textContent = data.status === 'video_review' ? 'Held for video review.' : 'Finalized.';
       syncPanelFromRow(entryId, data.display, data.status);
+      return true;
     })
     .catch(() => {
       if (status) status.textContent = 'Could not reach the server.';
       updateDrawFinalizeState(entryId);
+      return false;
     });
+}
+
+// Finalize saves whatever is in the score box:
+//   - a typed score            -> saved as typed (same as pressing Enter)
+//   - the judges' auto-fill    -> saved through Finalize (judging rules apply)
+//   - nothing typed            -> the judges' total, as always
+// An already-saved typed score is left alone -- going back to the
+// judges' total is the separate "Use Judges" button, so a typed score is
+// never undone by accident.
+document.addEventListener('click', function(e) {
+  const btn = e.target.closest('.draw-finalize-btn');
+  if (!btn) return;
+  const entryId = btn.dataset.entryId;
+  const box = document.getElementById('score-' + entryId);
+  const status = document.getElementById('draw-finalize-status-' + entryId);
+  const isAutofill = box && box.dataset.autofill !== undefined && box.value.trim() === box.dataset.autofill;
+  const isTyped = box && box.dataset.dirty === '1' && box.value.trim() !== '' && !isAutofill;
+  if (isTyped) {
+    saveScore(box).then(ok => {
+      if (ok && status && !DRAW_FINAL_NOTES[entryId] && box.dataset.judgesOverridden !== '1') {
+        status.textContent = 'Saved.';
+      }
+    });
+    return;
+  }
+  if (!isAutofill && box && box.dataset.judgesOverridden === '1') {
+    if (status) status.textContent = 'Already saved. To switch to the judges\' total, use "Use Judges".';
+    return;
+  }
+  finalizeDrawEntry(entryId);
+});
+
+// The way back to the judges' total while a typed score overrides them.
+document.addEventListener('click', function(e) {
+  const btn = e.target.closest('.draw-use-judges-btn');
+  if (!btn) return;
+  const entryId = btn.dataset.entryId;
+  const box = document.getElementById('score-' + entryId);
+  const current = box ? (box.dataset.savedDisplay || box.value) : '';
+  const judges = btn.dataset.judgesDisplay || "the judges' total";
+  if (!confirm(`Replace the typed score ${current} with the judges' ${judges}?`)) return;
+  finalizeDrawEntry(entryId);
 });
 
 // If the clicked row is part of the current-contestant panel's entries

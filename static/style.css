@@ -70,6 +70,11 @@ a:hover { color: var(--color-primary); }
    already overrides it via a more specific selector. Checkboxes,
    radios, and the native color-swatch picker are deliberately excluded
    -- those should keep their normal OS appearance, not be forced dark. */
+/* Note: each :not([type=...]) below counts as an attribute selector, so
+   this rule outranks ordinary two-class state styles. State styles that
+   must show over it (saved/error flashes, the amber auto-fill, the red
+   "judges ignored" marking) use !important on the colours they change --
+   see the "state colours" comment further down. */
 input:not([type="checkbox"]):not([type="radio"]):not([type="color"]), select, textarea {
   color: var(--color-text);
   background: var(--color-surface);
@@ -314,8 +319,8 @@ tr.round-row input, tr.round-row select { cursor: default; }
 .edit-field.hometown-field { font-size: 0.85em; color: var(--color-text-muted); }
 .edit-field:hover { border-color: var(--color-border); background: var(--color-surface); }
 .edit-field:focus { outline: none; border-color: var(--color-accent); background: var(--color-surface-alt); }
-.edit-field.input-saved { background: var(--color-success-bg); border-color: var(--color-success-border); }
-.edit-field.input-error { background: var(--color-danger-bg); border-color: var(--color-danger); }
+.edit-field.input-saved { background: var(--color-success-bg) !important; border-color: var(--color-success-border) !important; }
+.edit-field.input-error { background: var(--color-danger-bg) !important; border-color: var(--color-danger) !important; }
 /* Locking a round disables every field in it, including the
    competitor name and draw animal -- those need to stay just as
    legible locked as unlocked, so only background/cursor/border change
@@ -363,8 +368,13 @@ a.button { display: inline-block; background: var(--color-accent); color: var(--
 .hint code { background: var(--color-surface); padding: 1px 5px; border-radius: 3px; border: 1px solid var(--color-border); }
 .score-input { width: 90px; padding: 4px; font-size: 1.05em; font-weight: 600; text-align: center; border: 2px solid var(--color-border); border-radius: var(--radius-sm); transition: background 0.2s, border-color 0.2s; }
 .score-input:focus { outline: none; border-color: var(--color-accent); background: var(--color-surface-alt); }
-.score-input.input-saved { background: var(--color-success-bg); border-color: var(--color-success-border); }
-.score-input.input-error { background: var(--color-danger-bg); border-color: var(--color-danger); }
+/* State colours: !important so they show over the general dark input
+   rule near the top of this file, which otherwise outranks them. */
+.score-input.input-saved { background: var(--color-success-bg) !important; border-color: var(--color-success-border) !important; }
+.score-input.input-error { background: var(--color-danger-bg) !important; border-color: var(--color-danger) !important; }
+/* Final score auto-filled from the judges' marks but not saved yet --
+   press Enter to save it (see applyDrawFinalPreview in event_detail.html). */
+.score-input.input-autofill { background: var(--color-warning-bg) !important; border-color: var(--color-warning-solid) !important; box-shadow: 0 0 0 1px var(--color-warning-solid); }
 .error-label { display: block; font-size: 0.75em; color: var(--color-danger); margin-top: 2px; max-width: 160px; }
 
 /* Draw sheet reformat: the row-number/drag-handle, Draw #, Who's Up, and
@@ -394,8 +404,16 @@ a.button { display: inline-block; background: var(--color-accent); color: var(--
   transition: background 0.2s, border-color 0.2s;
 }
 .judge-stack input:focus { outline: none; border-color: var(--color-accent); }
-.judge-stack input.input-saved { background: var(--color-success-bg); border-color: var(--color-success-border); }
-.judge-stack input.input-error { background: var(--color-danger-bg); border-color: var(--color-danger); }
+.judge-stack input.input-saved { background: var(--color-success-bg) !important; border-color: var(--color-success-border) !important; }
+.judge-stack input.input-error { background: var(--color-danger-bg) !important; border-color: var(--color-danger) !important; }
+/* Judge scores the saved final score doesn't come from (typed over by
+   hand) -- values kept, shown red as a "being ignored" reminder.
+   See setDrawJudgesOverridden in event_detail.html. */
+.judge-stack input.judge-overridden,
+.js-input.judge-overridden { color: var(--color-danger) !important; border-color: var(--color-danger) !important; font-weight: 600; }
+.js-ignored-note { color: var(--color-danger); font-size: 0.8em; }
+.cp-judge-card.cp-judge-card-ignored { border-color: var(--color-danger); }
+.cp-judge-card.cp-judge-card-ignored .cp-judge-nums { color: var(--color-danger); }
 
 /* R/S stay stacked (2 rows); the penalty control sits beside that stack
    rather than as a 3rd row below it, so the common case (no penalty
@@ -441,6 +459,7 @@ a.button { display: inline-block; background: var(--color-accent); color: var(--
 .draw-judge-pen-clear-all:hover { background: var(--color-danger) !important; color: #fff !important; }
 .draw-finalize-btn { margin-top: 6px; }
 .draw-finalize-btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+button.draw-use-judges-btn { margin-top: 6px; background: transparent; color: var(--color-danger); border: 1px solid var(--color-danger); }
 .draw-finalize-status { font-size: 0.7em; color: var(--color-text-muted); display: block; margin-top: 2px; max-width: 140px; }
 tr.live { background: var(--color-warning-bg) !important; }
 
@@ -677,6 +696,10 @@ tr.live { background: var(--color-warning-bg) !important; }
 .cp-finalize-btn:disabled { background: var(--color-border); cursor: not-allowed; }
 .cp-take-rr-btn { background: var(--color-danger); margin-top: 8px; }
 .cp-resolve-vr-btn { background: var(--color-success); margin-top: 8px; }
+/* Way back to the judges' total while a typed score overrides them --
+   deliberately not green like Finalize, so it doesn't read as the
+   normal "save" action. */
+.cp-use-judges-btn { background: transparent; color: var(--color-danger); border: 1px solid var(--color-danger); margin-top: 8px; }
 .resolve-vr-btn { background: var(--color-success); color: var(--color-text); }
 .cp-finalize-status { font-size: 0.85em; color: var(--color-accent); margin: 6px 0 0; }
 

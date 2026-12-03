@@ -35,7 +35,7 @@
     <table class="list">
       <tr><th>#</th><th>Name</th><th>Hometown</th><th>Score</th></tr>
       {% for r in round_board %}
-      <tr><td>{{ loop.index }}</td><td>{{ r.name }}</td><td>{{ r.hometown }}</td><td>{{ r.display }}</td></tr>
+      <tr><td>{{ r.rank }}</td><td>{{ r.name }}</td><td>{{ r.hometown }}</td><td>{{ r.display }}</td></tr>
       {% endfor %}
     </table>
     {% else %}
@@ -56,7 +56,7 @@
       <tr><th>#</th><th>Name</th><th>Hometown</th><th>Total</th></tr>
       {% for r in agg_board %}
       <tr>
-        <td>{{ loop.index }}</td>
+        <td>{{ r.rank }}</td>
         <td>{{ r.name }}</td>
         <td>{{ r.hometown }}</td>
         <td>{{ r.display }}</td>

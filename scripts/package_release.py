@@ -33,6 +33,7 @@ startup console banner).
 import os
 import subprocess
 import sys
+import time
 import zipfile
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -41,10 +42,32 @@ OUTPUT_DIR = os.path.join(REPO_ROOT, "dist")
 
 
 def _tracked_files():
+    """[(path, unix mode)] for every git-tracked file. The mode comes from
+    git (100755 = executable), not from the disk: on Windows the disk has
+    no executable bit, and a zip built there used to ship run.sh and
+    install.sh without one, so Mac/Linux users couldn't run ./run.sh."""
     result = subprocess.run(
-        ["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+        ["git", "ls-files", "-s"], cwd=REPO_ROOT, capture_output=True, text=True, check=True,
     )
-    return [line for line in result.stdout.splitlines() if line.strip()]
+    files = []
+    for line in result.stdout.splitlines():
+        if not line.strip():
+            continue
+        meta, path = line.split("\t", 1)        # "100755 <hash> 0\tpath"
+        git_mode = meta.split()[0]
+        files.append((path, 0o755 if git_mode == "100755" else 0o644))
+    return files
+
+
+def _add(zf, full_path, rel_path, mode):
+    """Adds one file with an explicit unix mode, so executable bits
+    survive whatever OS builds the zip."""
+    info = zipfile.ZipInfo(rel_path, time.localtime(os.path.getmtime(full_path))[:6])
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.create_system = 3                      # unix, so tools read the mode below
+    info.external_attr = (0o100000 | mode) << 16
+    with open(full_path, "rb") as f:
+        zf.writestr(info, f.read())
 
 
 def main():
@@ -76,14 +99,20 @@ def main():
     zip_path = os.path.join(OUTPUT_DIR, zip_name)
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for rel_path in files:
+        for rel_path, mode in files:
             full_path = os.path.join(REPO_ROOT, rel_path)
             # arcname = rel_path itself (e.g. "static/style.css"), not
             # prefixed with any folder -- this is what keeps the zip
             # flat with no wrapping top-level directory.
-            zf.write(full_path, arcname=rel_path)
+            _add(zf, full_path, rel_path, mode)
 
+    executable = [p for p, m in files if m & 0o111]
     print(f"Built {zip_path} (version {version}, {len(files)} files).")
+    print(f"Executable: {', '.join(executable) if executable else 'none'}")
+    for script in ("run.sh", "install.sh"):
+        if script in dict(files) and script not in executable:
+            print(f"WARNING: {script} isn't executable in git. Fix it with:")
+            print(f"  git update-index --chmod=+x {script}   (then commit)")
     if committed:
         print("Attach this file as-is (don't rename it) as a Release asset on GitHub.")
         print("The fixed filename is what keeps future first-time installs from getting")

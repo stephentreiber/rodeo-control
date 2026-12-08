@@ -33,6 +33,7 @@
     {% if extra.round_rank %}RND: {{ extra.round_rank }}{% endif %}
     {% if extra.round_rank and extra.aggregate_rank %} &nbsp;|&nbsp; {% endif %}
     {% if extra.aggregate_rank %}AGG: {{ extra.aggregate_rank }}{% endif %}
+    {% if extra.total_money %} &nbsp;|&nbsp; WON: {{ extra.total_money }}{% endif %}
   </p>
   {% endif %}
 </div>

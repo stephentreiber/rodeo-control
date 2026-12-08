@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Paytables
+  <span class="tip" tabindex="0">?
+    <span class="tip-bubble">A paytable is a reusable list of what each place pays. Make one per payout you use
+    (e.g. "Bareback Round", "Short Go", "Barrels Average"), then pick which one each round and average uses on
+    that event's <strong>Money</strong> page. A paytable can be <strong>fixed dollars</strong> per place, or
+    <strong>percentages</strong> of a purse that you enter on the event, so one split works for any purse.</span>
+  </span>
+</h1>
+
+{% if not money_enabled %}
+<p class="money-off-note">Money is turned <strong>off</strong> in <a href="{{ url_for('settings') }}">Settings</a>.
+You can set up paytables now; nothing shows on the boards, the announcer or the XML until it's turned on.</p>
+{% endif %}
+
+{% set form_table = editing %}
+{% if editing or creating %}
+<form method="post" action="{{ url_for('save_paytable') }}" class="card-form paytable-form" id="paytable-form">
+  <h2>{{ 'Edit "' ~ editing.name ~ '"' if editing else 'New paytable' }}</h2>
+  {% if editing and editing.used_by %}
+  <p class="paytable-inuse">Used by
+    {% for u in editing.used_by %}<a href="{{ url_for('event_money_page', eid=u.event_id) }}">{{ u.event_name }}</a> ({{ u.where }}){{ '; ' if not loop.last }}{% endfor %}.
+    Changes apply everywhere it's used.</p>
+  {% endif %}
+  {% if editing %}<input type="hidden" name="id" value="{{ editing.id }}">{% endif %}
+  <label>Name
+    <input type="text" name="name" value="{{ editing.name if editing else '' }}" placeholder="e.g. Bareback Round" required autofocus>
+  </label>
+  <fieldset class="paytable-kind">
+    <legend>Type</legend>
+    <label><input type="radio" name="kind" value="fixed" {{ 'checked' if not editing or editing.kind == 'fixed' }}>
+      Fixed dollars per place</label>
+    <label><input type="radio" name="kind" value="percent" {{ 'checked' if editing and editing.kind == 'percent' }}>
+      Percentages of a purse <span class="settings-hint">(the purse is entered on each event's Money page)</span></label>
+  </fieldset>
+  <div class="paytable-places" id="paytable-places">
+    {% set vals = editing['values'] if editing else [] %}
+    {% for i in range(1, max_places + 1) %}
+    {% set v = vals[i - 1] if i <= vals|length else none %}
+    <label class="paytable-place" data-place="{{ i }}" {% if i > [vals|length, 4]|max %}style="display:none;"{% endif %}>
+      <span class="paytable-place-name">{{ i }}{{ 'st' if i % 10 == 1 and i != 11 else 'nd' if i % 10 == 2 and i != 12 else 'rd' if i % 10 == 3 and i != 13 else 'th' }}</span>
+      <span class="paytable-unit paytable-unit-dollar">$</span>
+      <input type="text" inputmode="decimal" name="place_{{ i }}" value="{{ ('%g'|format(v)) if v is not none else '' }}">
+      <span class="paytable-unit paytable-unit-pct">%</span>
+    </label>
+    {% endfor %}
+  </div>
+  <div class="paytable-place-buttons">
+    <button type="button" class="tiny" id="add-place">+ Add place</button>
+    <button type="button" class="tiny secondary" id="remove-place">− Remove last place</button>
+  </div>
+  <p class="paytable-total" id="paytable-total"></p>
+  <div class="paytable-actions">
+    <button type="submit">Save paytable</button>
+    <a href="{{ url_for('paytables_page') }}">Cancel</a>
+  </div>
+</form>
+{% else %}
+<div class="paytable-top-actions">
+  <a class="button-link" href="{{ url_for('paytables_page', new=1) }}">+ New paytable</a>
+  <form method="post" action="{{ url_for('add_standard_paytables') }}">
+    <button type="submit" class="secondary"
+            title="Adds the CPRA rulebook's standard percentage splits: 4 and 6 places, riding 8 and 10, timed 8, 10 and 12 (also breakaway), and barrel racing 8, 10, 12 and 15. Any you already have are skipped.">+ Add standard CPRA splits</button>
+  </form>
+</div>
+{% endif %}
+
+{% if tables %}
+<table class="list paytable-list">
+  <tr><th>Name</th><th>Type</th><th>Pays</th><th>Total</th><th>Used by</th><th></th></tr>
+  {% for t in tables %}
+  <tr class="{{ 'editing' if editing and editing.id == t.id }}">
+    <td><strong>{{ t.name }}</strong></td>
+    <td>{{ 'Fixed $' if t.kind == 'fixed' else '% of purse' }}</td>
+    <td>{{ t.summary }}</td>
+    <td>{{ t.total_label }}{% if not t.percent_ok %} <span class="paytable-warn" title="Percentages usually add up to 100%.">≠ 100%</span>{% endif %}</td>
+    <td>
+      {% if t.used_by %}
+        {% for u in t.used_by %}<div><a href="{{ url_for('event_money_page', eid=u.event_id) }}">{{ u.event_name }}</a>: {{ u.where }}</div>{% endfor %}
+      {% else %}<span class="settings-hint">Not used yet</span>{% endif %}
+    </td>
+    <td class="paytable-row-actions">
+      <a class="button-link tiny" href="{{ url_for('paytables_page', edit=t.id) }}">Edit</a>
+      <form method="post" action="{{ url_for('duplicate_paytable', pid=t.id) }}" style="display:inline;">
+        <button type="submit" class="tiny secondary" title="Copy this paytable to make a variation">Duplicate</button>
+      </form>
+      <form method="post" action="{{ url_for('delete_paytable', pid=t.id) }}" style="display:inline;"
+            onsubmit="return confirm('Delete the paytable &quot;{{ t.name }}&quot;?');">
+        <button type="submit" class="tiny danger" {% if t.used_by %}disabled title="In use -- choose a different paytable on those events first"{% endif %}>Delete</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% elif not creating %}
+<p><em>No paytables yet. Start with <a href="{{ url_for('paytables_page', new=1) }}">+ New paytable</a>.</em></p>
+{% endif %}
+
+<script>
+(function() {
+  const form = document.getElementById('paytable-form');
+  if (!form) return;
+  const places = Array.from(form.querySelectorAll('.paytable-place'));
+  const totalEl = document.getElementById('paytable-total');
+  const kind = () => form.querySelector('input[name="kind"]:checked').value;
+  const visible = () => places.filter(p => p.style.display !== 'none');
+  const num = v => { const n = parseFloat(String(v).replace(/[$,%\s]/g, '')); return isNaN(n) ? 0 : n; };
+  function refresh() {
+    form.classList.toggle('kind-percent', kind() === 'percent');
+    const vals = visible().map(p => num(p.querySelector('input').value));
+    const total = vals.reduce((a, b) => a + b, 0);
+    const paying = vals.filter(v => v > 0).length;
+    if (kind() === 'percent') {
+      const ok = Math.abs(total - 100) < 0.001;
+      totalEl.textContent = `Total: ${+total.toFixed(3)}% over ${paying} paying place${paying === 1 ? '' : 's'}`
+        + (ok ? ' ✓' : ' -- percentages usually add up to 100%');
+      totalEl.classList.toggle('paytable-warn', !ok);
+    } else {
+      totalEl.textContent = `Total: $${total.toLocaleString(undefined, {maximumFractionDigits: 2})} over ${paying} paying place${paying === 1 ? '' : 's'}`;
+      totalEl.classList.remove('paytable-warn');
+    }
+  }
+  document.getElementById('add-place').addEventListener('click', () => {
+    const next = places.find(p => p.style.display === 'none');
+    if (next) { next.style.display = ''; next.querySelector('input').focus(); }
+    refresh();
+  });
+  document.getElementById('remove-place').addEventListener('click', () => {
+    const shown = visible();
+    if (shown.length > 1) {
+      const last = shown[shown.length - 1];
+      last.querySelector('input').value = '';
+      last.style.display = 'none';
+    }
+    refresh();
+  });
+  form.addEventListener('input', refresh);
+  form.addEventListener('change', refresh);
+  refresh();
+})();
+</script>
+{% endblock %}

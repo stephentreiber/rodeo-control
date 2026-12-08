@@ -58,6 +58,15 @@ between these.
    which automatically excludes the database, exports, caches, and
    backups since those are already in `.gitignore`.
 
+   File permissions come from git, not your disk, so `run.sh` and
+   `install.sh` stay executable for Mac/Linux even when the zip is built
+   on Windows. The script lists which files are executable; if it warns
+   that `run.sh` or `install.sh` isn't, fix it once in git and commit:
+   ```
+   git update-index --chmod=+x run.sh install.sh
+   git commit -m "Make the shell scripts executable"
+   ```
+
 5. **Create the GitHub Release.**
    - Go to the repo's **Releases** page → **Draft a new release**.
    - Choose the tag pushed in step 3 (`v2026.09.06a`).

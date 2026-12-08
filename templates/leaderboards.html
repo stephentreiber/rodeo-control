@@ -31,11 +31,12 @@
     <p><small>Round {{ active_round_number }} includes:
       {{ round_number_groups[active_round_number|int]|join(', ') }}</small></p>
     {% endif %}
+    {% if round_money_note %}<p class="settings-hint">{{ round_money_note }}</p>{% endif %}
     {% if round_board %}
     <table class="list">
-      <tr><th>#</th><th>Name</th><th>Hometown</th><th>Score</th></tr>
+      <tr><th>#</th><th>Name</th><th>Hometown</th><th>Score</th>{% if money_on %}<th>Money</th>{% endif %}</tr>
       {% for r in round_board %}
-      <tr><td>{{ r.rank }}</td><td>{{ r.name }}</td><td>{{ r.hometown }}</td><td>{{ r.display }}</td></tr>
+      <tr><td>{{ r.rank }}</td><td>{{ r.name }}</td><td>{{ r.hometown }}</td><td>{{ r.display }}</td>{% if money_on %}<td>{{ r.money }}</td>{% endif %}</tr>
       {% endfor %}
     </table>
     {% else %}
@@ -51,15 +52,17 @@
       <button type="submit">{{ 'Refresh Live Aggregate Leaderboard' if agg_is_live else 'Set as Live Aggregate Leaderboard' }}</button>
       {% if agg_is_live %}<span class="badge">LIVE</span>{% endif %}
     </form>
+    {% if avg_money_note %}<p class="settings-hint">{{ avg_money_note }}</p>{% endif %}
     {% if agg_board %}
     <table class="list">
-      <tr><th>#</th><th>Name</th><th>Hometown</th><th>Total</th></tr>
+      <tr><th>#</th><th>Name</th><th>Hometown</th><th>Total</th>{% if money_on %}<th>Money</th>{% endif %}</tr>
       {% for r in agg_board %}
       <tr>
         <td>{{ r.rank }}</td>
         <td>{{ r.name }}</td>
         <td>{{ r.hometown }}</td>
         <td>{{ r.display }}</td>
+        {% if money_on %}<td>{{ r.money }}</td>{% endif %}
       </tr>
       {% endfor %}
     </table>
@@ -69,7 +72,41 @@
   </div>
 </div>
 
-<p><a href="{{ url_for('event_detail', eid=event.id) }}">← Back to {{ event.name }}</a></p>
+{% if money_on %}
+<h2>Money Won — {{ event.name }}
+  <span class="tip" tabindex="0">?
+    <span class="tip-bubble">Everyone who has won money in this event, ranked by total: starting earnings
+    (if any) + round money + average money. Round money counts once that round is complete; average money once it
+    pays. Team roping is per man. What each round pays is set on the
+    <a href="{{ url_for('event_money_page', eid=event.id) }}">Money page</a>.</span>
+  </span>
+</h2>
+{% if money_board %}
+<table class="list money-board">
+  <tr><th>#</th><th>Name</th><th>Hometown</th>
+    {% if has_starting %}<th>Starting</th>{% endif %}
+    {% for n in round_numbers %}<th>Round {{ n }}</th>{% endfor %}
+    <th>Average</th><th>Total</th></tr>
+  {% for p in money_board %}
+  <tr>
+    <td>{{ ('T' if p.tied else '') ~ p.place }}</td>
+    <td>{{ p.name }}</td>
+    <td>{{ p.hometown }}</td>
+    {% if has_starting %}<td>{{ format_money(p.starting) if p.starting else '' }}</td>{% endif %}
+    {% for n in round_numbers %}<td>{{ format_money(p.rounds[n]) if p.rounds[n] else '' }}</td>{% endfor %}
+    <td>{{ format_money(p.average) if p.average else '' }}</td>
+    <td><strong>{{ format_money(p.total) }}</strong></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p><em>No money won yet. Round money shows once a round is complete; check what this event pays on its
+<a href="{{ url_for('event_money_page', eid=event.id) }}">Money page</a>.</em></p>
+{% endif %}
+<p><a href="{{ url_for('all_around_page') }}">All-around (money across events) →</a></p>
+{% endif %}
+
+<p><a href="{{ url_for('event_detail', eid=event.id) }}">← Back to {{ event.name }}</a>{% if money_on %} · <a href="{{ url_for('event_money_page', eid=event.id) }}">Money for this event</a>{% endif %}</p>
 
 <script>
 setTimeout(() => location.reload(), 6000);

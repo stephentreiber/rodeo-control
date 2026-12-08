@@ -6,6 +6,7 @@ from database import get_conn, get_setting, set_setting
 import scoring
 import importer
 import results
+import money
 
 # Placeholder swapped for the literal "&#13;" (carriage return) character
 # reference right before writing to disk. A raw CR character in .text would
@@ -35,13 +36,15 @@ def _limited_rows(rows):
     return rows
 
 
-def _team_names(name, partner_name):
+def _team_names(name, partner_name, label=""):
     """For team roping (or any partnered entry): 'Header Name/Heeler Name'
     and 'Header Last/Heeler Last'. Falls back to just the solo competitor's
     name/last name when there's no partner, so these fields are always
-    populated and safe to bind regardless of event type."""
+    populated and safe to bind regardless of event type. `label` is a
+    double entry's "(2)" (leaderboards only), added after both forms:
+    "JOHN SMITH (2)" / "SMITH (2)"."""
     if not partner_name:
-        return name, importer.last_name(name)
+        return results.with_label(name, label), results.with_label(importer.last_name(name), label)
     full = f"{name}/{partner_name}"
     last = f"{importer.last_name(name)}/{importer.last_name(partner_name)}"
     return full, last
@@ -56,7 +59,7 @@ def _add_all_fields(root, rows, score_for):
     team_full_names/team_last_names (falls back to just the solo name when
     there's no partner)."""
     limited = _limited_rows(rows)
-    team_names = [_team_names(r["name"], r["partner"]) for r in limited]
+    team_names = [_team_names(r["name"], r["partner"], r.get("entry_label", "")) for r in limited]
     # Tie-aware: tied competitors share a placing ("1", "T2", "T2", "4").
     _sub(root, "all_ranks", join_with_cr([results.place_label(r) for r in limited]))
     _sub(root, "all_names", join_with_cr([n[0] for n in team_names]))
@@ -90,7 +93,7 @@ def _add_numbered_fields(root, rows, score_for):
     for i in range(1, count + 1):
         if i <= len(limited):
             r = limited[i - 1]
-            full_name, last_name = _team_names(r["name"], r["partner"])
+            full_name, last_name = _team_names(r["name"], r["partner"], r.get("entry_label", ""))
             _sub(root, f"rank_{i}", results.place_label(r))  # tie-aware: "T2"
             _sub(root, f"name_{i}", full_name)
             _sub(root, f"lastname_{i}", last_name)
@@ -178,29 +181,31 @@ def _format_score(value, scoring_type):
     return _format_number(value, scoring_type)
 
 
-def _compute_ranks(conn, event_id, round_number, competitor_id, scoring_type):
+def _compute_ranks(conn, event_id, round_number, line, scoring_type):
     """Returns (round_rank, aggregate_rank) as tie-aware ordinals ("2nd",
     or "T2nd" when tied), or "" if the competitor doesn't have a scored
     entry to rank yet. Both come from results.py, so they always agree
     with the leaderboards -- including the aggregate rule that more
-    completed head ranks above fewer."""
+    completed head ranks above fewer. `line` is the entry line (see
+    results.line_key), so a double-entered contestant's ranks are for
+    this entry."""
     round_rank = ""
     if round_number is not None:
-        mine = results.find(results.round_results(conn, event_id, round_number, scoring_type), competitor_id)
+        mine = results.find(results.round_results(conn, event_id, round_number, scoring_type), line)
         if mine:
             round_rank = results.place_ordinal(mine)
 
     agg_rank = ""
-    mine = results.find(results.aggregate_results(conn, event_id, scoring_type), competitor_id)
+    mine = results.find(results.aggregate_results(conn, event_id, scoring_type), line)
     if mine:
         agg_rank = results.place_ordinal(mine)
     return round_rank, agg_rank
 
 
-def _compute_aggregate_display(conn, event_id, competitor_id, scoring_type):
+def _compute_aggregate_display(conn, event_id, line, scoring_type):
     """Returns 'total/head' (e.g. '186/2') for this competitor across every
     scored entry in the event, or "" if they haven't scored yet."""
-    mine = results.find(results.aggregate_results(conn, event_id, scoring_type), competitor_id)
+    mine = results.find(results.aggregate_results(conn, event_id, scoring_type), line)
     if not mine or not mine["head"] or mine["total"] is None:
         return ""
     total_str = scoring.format_number(mine["total"], scoring_type)
@@ -224,6 +229,50 @@ def _time_plus_penalty(status, score_value, penalty, scoring_type, fallback_disp
     return f"{raw_str}+{penalty_str}"
 
 
+def _money_texts(event_row, rows, won_by_line, ev_money):
+    """Sets r["money_text"] / r["total_text"] on each leaderboard row --
+    money won on this board (round or average) and total money won in
+    the event -- or "" for both when money is off. Team roping is per man:
+    the board's money is each roper's amount, and the total shows as
+    "header/heeler" if their totals differ (e.g. different starting
+    earnings), matching the Header/Heeler name format."""
+    for r in rows:
+        if not ev_money:
+            r["money_text"], r["total_text"] = "", ""
+            continue
+        won = won_by_line.get(r["line"])
+        r["money_text"] = money.format_money(won) if won else ""
+        # Total money won is per PERSON: a double-entered contestant's two
+        # lines both show their combined total.
+        header_total = money.person_total(ev_money, r["competitor_id"])
+        heeler = r.get("partner_id") if event_row["is_team"] else None
+        if heeler:
+            heeler_total = money.person_total(ev_money, heeler)
+            if abs(header_total - heeler_total) >= 0.005:
+                r["total_text"] = f"{money.format_money(header_total) or '$0'}/{money.format_money(heeler_total) or '$0'}"
+                continue
+        r["total_text"] = money.format_money(header_total) if header_total else ""
+    return rows
+
+
+def _add_money_fields(root, rows):
+    """all_money / all_total_money (line-break fields, same length and order
+    as all_names) and money_N / total_money_N (same fixed slot count as
+    rank_N), so a graphic bound to this one file gets money too. Always
+    present; blank when money is off or nothing has paid."""
+    limited = _limited_rows(rows)
+    for tag, key in (("all_money", "money_text"), ("all_total_money", "total_text")):
+        values = [r[key] for r in limited]
+        # Blank lines keep the money lined up with all_names, but if nobody
+        # has any, the field is simply empty rather than a run of line breaks.
+        _sub(root, tag, join_with_cr(values) if any(values) else "")
+    count = _fixed_slot_count()
+    for i in range(1, count + 1):
+        r = rows[i - 1] if i <= len(rows[:count]) else None
+        _sub(root, f"money_{i}", r["money_text"] if r else "")
+        _sub(root, f"total_money_{i}", r["total_text"] if r else "")
+
+
 def export_whos_up():
     conn = get_conn()
     row = conn.execute(
@@ -242,7 +291,7 @@ def export_whos_up():
         FROM whos_up w
         LEFT JOIN entries e ON w.entry_id = e.id
         LEFT JOIN competitors c ON e.competitor_id = c.id
-        LEFT JOIN competitors pc ON c.partner_id = pc.id
+        LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
         LEFT JOIN rounds r ON e.round_id = r.id
         LEFT JOIN events ev ON r.event_id = ev.id
         LEFT JOIN guests g ON w.guest_id = g.id
@@ -277,16 +326,19 @@ def export_whos_up():
         _sub(root, "round_rank", "")
         _sub(root, "aggregate_rank", "")
         _sub(root, "aggregate_score", "")
+        _sub(root, "round_money", "")
+        _sub(root, "total_money", "")
     elif row and row["entry_id"]:
         # Show the penalty code (NT, BO, MO, DQ, etc.) once one's been
         # entered, not just a numeric score -- important for the audience
         # to see what happened on a ride/run, not just a blank field.
         score_display = scoring.display_for(row["status"], row["score_value"], row["scoring_type"])
+        line = results.entry_line(conn, row["entry_id"])
         round_rank, agg_rank = _compute_ranks(
-            conn, row["event_id"], row["round_number"], row["competitor_id"], row["scoring_type"]
+            conn, row["event_id"], row["round_number"], line, row["scoring_type"]
         )
         agg_display = _compute_aggregate_display(
-            conn, row["event_id"], row["competitor_id"], row["scoring_type"]
+            conn, row["event_id"], line, row["scoring_type"]
         )
         _sub(root, "draw_number", row["draw_number"])
         _sub(root, "name", row["name"])
@@ -305,10 +357,23 @@ def export_whos_up():
         _sub(root, "round_rank", round_rank)
         _sub(root, "aggregate_rank", agg_rank)
         _sub(root, "aggregate_score", agg_display)
+        # Money (see money.py): round_money once this round is complete;
+        # total_money = starting earnings + every round's money + average
+        # money for this contestant in this event. Blank when money is off.
+        round_money_text, total_money_text = "", ""
+        if money.enabled():
+            ev = conn.execute("SELECT * FROM events WHERE id = ?", (row["event_id"],)).fetchone()
+            ev_money = money.event_money(conn, ev)
+            won = ev_money["rounds"].get(row["round_number"], {}).get(line)
+            round_money_text = money.format_money(won) if won else ""
+            total = money.person_total(ev_money, row["competitor_id"])
+            total_money_text = money.format_money(total) if total else ""
+        _sub(root, "round_money", round_money_text)
+        _sub(root, "total_money", total_money_text)
     else:
         for tag in ["draw_number", "name", "hometown", "sponsor", "heeler_name", "heeler_hometown",
                     "draw_animal", "notes", "event", "round", "round_score", "time_plus_penalty",
-                    "round_rank", "aggregate_rank", "aggregate_score"]:
+                    "round_rank", "aggregate_rank", "aggregate_score", "round_money", "total_money"]:
             _sub(root, tag, "")
     conn.close()
     return _write_xml(root, "whos_up.xml")
@@ -332,7 +397,12 @@ def export_round_leaderboard():
 
     if event_row:
         scoring_type = event_row["scoring_type"]
-        rows = results.round_results(conn, event_id, round_number, scoring_type)
+        rows = [dict(r) for r in results.round_results(conn, event_id, round_number, scoring_type)]
+        # Round money (once the round is complete) and total money won,
+        # from the same pass as the placings so they can't drift apart.
+        ev_money = money.event_money(conn, event_row) if money.enabled() else None
+        won = ev_money["rounds"].get(int(round_number), {}) if (ev_money and str(round_number).isdigit()) else {}
+        _money_texts(event_row, rows, won, ev_money)
 
     conn.close()
 
@@ -362,18 +432,21 @@ def export_round_leaderboard():
 
     _add_all_fields(root, rows, lambda r: _format_score(r["score_value"], scoring_type))
     _add_numbered_fields(root, rows, lambda r: _format_score(r["score_value"], scoring_type))
+    _add_money_fields(root, rows)
 
     for r in rows:
-        full_names, last_names = _team_names(r["name"], r["partner"])
+        full_names, last_names = _team_names(r["name"], r["partner"], r.get("entry_label", ""))
         entry_el = ET.SubElement(root, "entry")
         _sub(entry_el, "rank", results.place_label(r))  # tie-aware: "T2"
-        _sub(entry_el, "name", r["name"])
+        _sub(entry_el, "name", results.with_label(r["name"], r.get("entry_label", "")))
         _sub(entry_el, "hometown", r["hometown"])
         _sub(entry_el, "sponsor", r["sponsor"])
         _sub(entry_el, "draw_animal", r["draw_animal"])
         _sub(entry_el, "score", _format_score(r["score_value"], scoring_type))
         _sub(entry_el, "team_full_names", full_names)
         _sub(entry_el, "team_last_names", last_names)
+        _sub(entry_el, "money", r["money_text"])
+        _sub(entry_el, "total_money", r["total_text"])
 
     return _write_xml(root, "round_leaderboard.xml")
 
@@ -396,7 +469,11 @@ def export_aggregate_leaderboard():
 
     if event_row:
         scoring_type = event_row["scoring_type"]
-        rows = results.aggregate_results(conn, event_id, scoring_type)
+        rows = [dict(r) for r in results.aggregate_results(conn, event_id, scoring_type)]
+        # Average money (once it pays) and total money won, from the same
+        # pass as the placings so they can't drift apart.
+        ev_money = money.event_money(conn, event_row) if money.enabled() else None
+        _money_texts(event_row, rows, ev_money["average"] if ev_money else {}, ev_money)
 
     conn.close()
 
@@ -427,12 +504,13 @@ def export_aggregate_leaderboard():
         root, rows,
         lambda r: f"{_format_number(r['total'], scoring_type)}/{r['head']}",
     )
+    _add_money_fields(root, rows)
 
     for r in rows:
-        full_names, last_names = _team_names(r["name"], r["partner"])
+        full_names, last_names = _team_names(r["name"], r["partner"], r.get("entry_label", ""))
         entry_el = ET.SubElement(root, "entry")
         _sub(entry_el, "rank", results.place_label(r))  # tie-aware: "T2"
-        _sub(entry_el, "name", r["name"])
+        _sub(entry_el, "name", results.with_label(r["name"], r.get("entry_label", "")))
         _sub(entry_el, "hometown", r["hometown"])
         _sub(entry_el, "sponsor", r["sponsor"])
         _sub(entry_el, "aggregate_score", f"{_format_number(r['total'], scoring_type)}/{r['head']}")
@@ -440,6 +518,8 @@ def export_aggregate_leaderboard():
         _sub(entry_el, "head", r["head"])
         _sub(entry_el, "team_full_names", full_names)
         _sub(entry_el, "team_last_names", last_names)
+        _sub(entry_el, "money", r["money_text"])
+        _sub(entry_el, "total_money", r["total_text"])
 
     return _write_xml(root, "aggregate_leaderboard.xml")
 
@@ -458,8 +538,171 @@ def export_fifty_fifty():
     return _write_xml(root, "fifty_fifty.xml")
 
 
+def _live_event_money(conn):
+    """(event_row, event_money) for the live event when money is on, else
+    (event_row or None, None)."""
+    event_id = get_setting("live_event_id")
+    event_row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone() if event_id else None
+    if not event_row or not money.enabled():
+        return event_row, None
+    return event_row, money.event_money(conn, event_row)
+
+
+def export_round_money_leaderboard():
+    """The live round's money winners, in round-result order, with round
+    money as the score. Empty (every tag still present) until the round is
+    complete, when money is off, or when the round pays nothing."""
+    round_number = get_setting("active_round_number")
+    conn = get_conn()
+    event_row, ev_money = _live_event_money(conn)
+    rows = []
+    if ev_money and round_number.isdigit():
+        won = ev_money["rounds"].get(int(round_number), {})
+        rows = [dict(r) for r in results.round_results(conn, event_row["id"], int(round_number), event_row["scoring_type"])
+                if won.get(r["line"])]
+        for r in rows:
+            r["money"] = won[r["line"]]
+    conn.close()
+    if not (event_row and event_row["is_team"]):
+        for r in rows:
+            r["partner"] = ""
+    root = ET.Element("round_money_leaderboard")
+    root.set("event", event_row["name"] if event_row else "")
+    root.set("round", f"Round {round_number}" if (event_row and round_number != "") else "")
+    score_for = lambda r: money.format_money(r["money"])  # noqa: E731
+    _add_all_fields(root, rows, score_for)
+    _add_numbered_fields(root, rows, score_for)
+    scoring_type = event_row["scoring_type"] if event_row else "judged"
+    for r in rows:
+        full_names, last_names = _team_names(r["name"], r["partner"], r.get("entry_label", ""))
+        entry_el = ET.SubElement(root, "entry")
+        _sub(entry_el, "rank", results.place_label(r))
+        _sub(entry_el, "name", results.with_label(r["name"], r.get("entry_label", "")))
+        _sub(entry_el, "hometown", r["hometown"])
+        _sub(entry_el, "sponsor", r["sponsor"])
+        _sub(entry_el, "score", _format_score(r["score_value"], scoring_type))
+        _sub(entry_el, "money", score_for(r))
+        _sub(entry_el, "team_full_names", full_names)
+        _sub(entry_el, "team_last_names", last_names)
+    return _write_xml(root, "round_money_leaderboard.xml")
+
+
+def export_average_money_leaderboard():
+    """The live event's average money winners, in average order, with
+    average money as the score and each one's total money won. Empty
+    (every tag still present) until the average pays, or when money is off."""
+    conn = get_conn()
+    event_row, ev_money = _live_event_money(conn)
+    rows = []
+    if ev_money and ev_money["average"]:
+        plan = ev_money["average_plan"]
+        ph_ids = [r[0] for r in conn.execute(
+            f"SELECT id FROM rounds WHERE event_id = ? AND round_number IN ({','.join('?' * len(plan['covers']))})",
+            [event_row["id"], *plan["covers"]])]
+        won = ev_money["average"]
+        rows = [dict(r) for r in results.aggregate_results_for_ids(conn, ph_ids, event_row["scoring_type"])
+                if won.get(r["line"])]
+        for r in rows:
+            r["money"] = won[r["line"]]
+            r["total_money"] = money.person_total(ev_money, r["competitor_id"])
+    conn.close()
+    if not (event_row and event_row["is_team"]):
+        for r in rows:
+            r["partner"] = ""
+    root = ET.Element("average_money_leaderboard")
+    root.set("event", event_row["name"] if event_row else "")
+    score_for = lambda r: money.format_money(r["money"])  # noqa: E731
+    _add_all_fields(root, rows, score_for)
+    _add_numbered_fields(root, rows, score_for)
+    scoring_type = event_row["scoring_type"] if event_row else "judged"
+    for r in rows:
+        full_names, last_names = _team_names(r["name"], r["partner"], r.get("entry_label", ""))
+        entry_el = ET.SubElement(root, "entry")
+        _sub(entry_el, "rank", results.place_label(r))
+        _sub(entry_el, "name", results.with_label(r["name"], r.get("entry_label", "")))
+        _sub(entry_el, "hometown", r["hometown"])
+        _sub(entry_el, "sponsor", r["sponsor"])
+        _sub(entry_el, "aggregate_score", f"{_format_number(r['total'], scoring_type)}/{r['head']}")
+        _sub(entry_el, "money", score_for(r))
+        _sub(entry_el, "total_money", money.format_money(r["total_money"]))
+        _sub(entry_el, "team_full_names", full_names)
+        _sub(entry_el, "team_last_names", last_names)
+    return _write_xml(root, "average_money_leaderboard.xml")
+
+
+def export_money_leaderboard():
+    """Everyone in the live event who has won money, ranked by total money
+    won (starting earnings + round money + average money). Per man for
+    team roping, so header and heeler each have their own row. Empty
+    (every tag still present) when money is off or nobody has won yet."""
+    conn = get_conn()
+    event_row, ev_money = _live_event_money(conn)
+    rows = []
+    if ev_money:
+        rows = [dict(p, partner="") for p in ev_money["people"] if p["total"] > 0]
+    conn.close()
+    root = ET.Element("money_leaderboard")
+    root.set("event", event_row["name"] if event_row else "")
+    score_for = lambda r: money.format_money(r["total"])  # noqa: E731
+    _add_all_fields(root, rows, score_for)
+    _add_numbered_fields(root, rows, score_for)
+    for r in rows:
+        entry_el = ET.SubElement(root, "entry")
+        _sub(entry_el, "rank", results.place_label(r))
+        _sub(entry_el, "name", results.with_label(r["name"], r.get("entry_label", "")))
+        _sub(entry_el, "hometown", r["hometown"])
+        _sub(entry_el, "starting_money", money.format_money(r["starting"]) if r["starting"] else "")
+        rounds_total = sum(r["rounds"].values())
+        _sub(entry_el, "round_money", money.format_money(rounds_total) if rounds_total else "")
+        _sub(entry_el, "average_money", money.format_money(r["average"]) if r["average"] else "")
+        _sub(entry_el, "total_money", score_for(r))
+    return _write_xml(root, "money_leaderboard.xml")
+
+
+def export_all_around_leaderboard():
+    """The rodeo all-around (CPRA III.A.20, see money.all_around): most
+    money won at this rodeo, across the events that count, by contestants
+    who competed in two or more of them. Every tag always present; empty
+    when money is off or nobody qualifies yet. Not tied to the live event."""
+    rows = []
+    if money.enabled():
+        conn = get_conn()
+        try:
+            rows = [dict(r, partner="") for r in money.all_around(conn)["rows"]]
+        except Exception as e:  # never let the all-around break a scoring action
+            print(f"[Rodeo Control] all-around calculation failed: {e}")
+            rows = []
+        finally:
+            conn.close()
+    root = ET.Element("all_around_leaderboard")
+    score_for = lambda r: money.format_money(r["total"])  # noqa: E731
+    _add_all_fields(root, rows, score_for)
+    limited = _limited_rows(rows)
+    _sub(root, "all_hometowns", join_with_cr([r["hometown"] for r in limited]))
+    _sub(root, "all_events", join_with_cr([r["events_label"] for r in limited]))
+    _add_numbered_fields(root, rows, score_for)
+    count = _fixed_slot_count()
+    for i in range(1, count + 1):
+        r = rows[i - 1] if i <= min(len(rows), count) else None
+        _sub(root, f"hometown_{i}", r["hometown"] if r else "")
+        _sub(root, f"events_{i}", r["events_label"] if r else "")
+    for r in rows:
+        entry_el = ET.SubElement(root, "entry")
+        _sub(entry_el, "rank", results.place_label(r))
+        _sub(entry_el, "name", r["name"])
+        _sub(entry_el, "lastname", importer.last_name(r["name"]))
+        _sub(entry_el, "hometown", r["hometown"])
+        _sub(entry_el, "events", r["events_label"])
+        _sub(entry_el, "total_money", score_for(r))
+    return _write_xml(root, "all_around_leaderboard.xml")
+
+
 def export_all():
     export_whos_up()
     export_round_leaderboard()
     export_aggregate_leaderboard()
+    export_round_money_leaderboard()
+    export_average_money_leaderboard()
+    export_money_leaderboard()
+    export_all_around_leaderboard()
     export_fifty_fifty()

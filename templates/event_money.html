@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+
+{% block subnav %}
+{% include "_event_tabs.html" %}
+{% endblock %}
+
+{% block content %}
+<h1>{{ event.name }} — Money
+  <span class="tip" tabindex="0">?
+    <span class="tip-bubble">Pick what each round and the average pays for this event. Each round number can use
+    its own paytable, so a short go can pay differently from the long rounds. Round money shows once everyone in
+    that round has competed (including any re-rides). Paytables themselves are made on
+    <a href="{{ url_for('paytables_page') }}">Manage → Paytables</a>.</span>
+  </span>
+</h1>
+<p class="money-links">
+  <a href="{{ url_for('event_detail', eid=event.id) }}">← Back to the draw</a> ·
+  <a href="{{ url_for('leaderboards', eid=event.id) }}">Leaderboards</a> ·
+  <a href="{{ url_for('paytables_page') }}">Manage paytables</a>
+</p>
+
+{% if not money_on %}
+<p class="money-off-note">Money is turned <strong>off</strong> in <a href="{{ url_for('settings') }}">Settings</a>.
+You can set this up now; nothing shows on the boards, the announcer or the XML until it's turned on.</p>
+{% endif %}
+
+{% if not tables %}
+<p class="money-off-note">There are no paytables yet. <a href="{{ url_for('paytables_page', new=1) }}">Make one first</a>,
+then come back here to choose what each round pays.</p>
+{% endif %}
+
+{% if not rows %}
+<p><em>This event has no rounds yet. Add a round on the draw page first.</em></p>
+{% else %}
+<form method="post" class="card-form" id="payouts-form">
+  <input type="hidden" name="action" value="payouts">
+  <h2>What {{ event.name }} pays</h2>
+  <table class="list money-table">
+    <tr><th>Round</th><th>Paytable</th><th>Purse</th><th>Pays</th><th>Status</th><th></th></tr>
+    {% for r in rows %}
+    <tr class="payout-row" data-number="{{ r.number }}">
+      <td><strong>{{ r.label }}</strong>{% if r.perfs and r.perfs != r.label %}<div class="settings-hint">{{ r.perfs }}</div>{% endif %}</td>
+      <td>
+        <select name="paytable_{{ r.number }}" class="payout-table" aria-label="Paytable for {{ r.label }}">
+          <option value="">— Pays nothing —</option>
+          {% for t in tables %}
+          <option value="{{ t.id }}" {{ 'selected' if r.paytable_id == t.id }}>{{ t.name }} ({{ 'fixed $' if t.kind == 'fixed' else '% of purse' }})</option>
+          {% endfor %}
+        </select>
+      </td>
+      <td>{% set sp = split_purses.get(r.number) %}
+          <span class="payout-purse-wrap">$<input type="text" inputmode="decimal" name="purse_{{ r.number }}" class="payout-purse"
+                 value="{{ sp|purse_value if sp is not none else r.purse|purse_value }}"
+                 {{ 'readonly title="Set by the winning purse split below"' if sp is not none }} placeholder="purse" aria-label="Purse for {{ r.label }}"></span>
+          {% if sp is not none %}<div class="settings-hint">from the split</div>{% endif %}
+          <span class="payout-purse-na settings-hint">not needed</span></td>
+      <td class="payout-preview"></td>
+      <td>
+        {% if r.status.complete %}<span class="money-status money-status-done">Complete</span>
+        {% elif r.status.waiting %}<span class="money-status">{{ r.status.waiting }} still to go</span>
+        {% else %}<span class="money-status">No entries yet</span>{% endif %}
+        {% if short_go and short_go.active and short_go.round == r.number %}<div class="settings-hint">+ {{ format_money(short_go.moved) }} from the average (short go rule)</div>{% endif %}
+      </td>
+      <td>{% if not loop.last %}<button type="button" class="tiny secondary copy-down" title="Use this paytable and purse for every round below">Copy to rounds below</button>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    <tr class="payout-row payout-row-average" data-number="0">
+      <td><strong>Average</strong><div class="settings-hint">
+        {%- set covers = average.plan.covers -%}
+        {%- if average.plan.live or covers|length == rows|length -%}All rounds combined
+        {%- elif covers|length == 1 -%}Round {{ covers[0] }} only
+        {%- else -%}Rounds {{ covers|join(', ') }} combined{%- endif -%}; more head ranks first</div></td>
+      <td>
+        <select name="paytable_0" class="payout-table" aria-label="Paytable for the average">
+          <option value="">— Pays nothing —</option>
+          {% for t in tables %}
+          <option value="{{ t.id }}" {{ 'selected' if average.paytable_id == t.id }}>{{ t.name }} ({{ 'fixed $' if t.kind == 'fixed' else '% of purse' }})</option>
+          {% endfor %}
+        </select>
+      </td>
+      <td>{% set sp = split_purses.get(0) %}
+          <span class="payout-purse-wrap">$<input type="text" inputmode="decimal" name="purse_0" class="payout-purse"
+                 value="{{ sp|purse_value if sp is not none else average.purse|purse_value }}"
+                 {{ 'readonly title="Set by the winning purse split below"' if sp is not none }} placeholder="purse" aria-label="Purse for the average"></span>
+          {% if sp is not none %}<div class="settings-hint">from the split</div>{% endif %}
+          <span class="payout-purse-na settings-hint">not needed</span></td>
+      <td class="payout-preview"></td>
+      <td>
+        {% set plan = average.plan %}
+        {% if not average.paytable_id %}<span class="money-status">—</span>
+        {% elif plan.live %}<span class="money-status money-status-done">Paying live</span>
+        {% elif plan.paying %}<span class="money-status money-status-done">Paid (Rounds {{ plan.covers|join(', ') }})</span>
+        {% else %}<span class="money-status">Waiting on Round {{ plan.waiting_on }}</span>{% endif %}
+        {% if short_go and short_go.active %}<div class="settings-hint">Pays the top {{ short_go.scheduled }} (short go rule)</div>{% endif %}
+      </td>
+      <td></td>
+    </tr>
+  </table>
+
+  <label class="average-pays">Average pays
+    <select name="average_pays">
+      {% for r in rows %}
+      {% set is_last = r.number == last_round %}
+      {% set opt = 'after_' ~ r.number if not is_last else '' %}
+      <option value="{{ opt }}" {{ 'selected' if average.choice == opt }}>
+        After {{ r.label }}{{ ' (the last round)' if is_last }} -- covers Round{{ 's' if r.number != rows[0].number }} {{ rows|map(attribute='number')|select('le', r.number)|join(', ') }}
+      </option>
+      {% endfor %}
+      <option value="live" {{ 'selected' if average.choice == 'live' }}>Live -- shows from the start and updates as scores come in</option>
+    </select>
+  </label>
+  <p class="settings-hint">With "After a round", the average pays nothing until every round up to and including
+  that one is complete, and only those rounds count toward it.</p>
+
+  <h3 class="money-subhead">Short go</h3>
+  <label class="average-pays">Which round is the short go
+    <select name="short_go_round">
+      <option value="">No short go</option>
+      {% for r in rows %}{% if not loop.first %}
+      <option value="{{ r.number }}" {{ 'selected' if short_go_round == r.number }}>{{ r.label }}</option>
+      {% endif %}{% endfor %}
+    </select>
+  </label>
+  <label class="all-around-toggle"><input type="checkbox" name="short_go_moves" value="1" {{ 'checked' if short_go_moves }}
+         style="width:auto; margin-right:6px;"> Move unearned average places to the short go (CPRA rule IV.I.k)</label>
+  <p class="settings-hint">If fewer contestants are drawn into the short go than the average pays, the average's
+  unearned places move to the short go payoff. Example: the average pays 10 and only 8 make the short go, so 9th and
+  10th money are added to the short go, shared out the same way as its paytable.
+  {% if short_go %}<br><span class="short-go-status">
+    {% if short_go.active %}<strong>Now:</strong> {{ short_go.scheduled }} in {{ label_for[short_go.round] }}, the average pays
+    {{ short_go.average_places }}, so {{ format_money(short_go.moved) }} moves to {{ label_for[short_go.round] }}
+    (the average now pays {{ short_go.scheduled }} places).
+    {% else %}<strong>Now:</strong> nothing moves -- {{ short_go.reason }}.{% endif %}
+  </span>{% elif short_go_moves and not short_go_round %}<br><span class="paytable-warn">Pick which round is the short go.</span>{% endif %}</p>
+
+  <h3 class="money-subhead">One winning purse</h3>
+  <label class="all-around-toggle"><input type="checkbox" name="purse_split" value="1" {{ 'checked' if purse_split }}
+         style="width:auto; margin-right:6px;"> Split one winning purse between the go-rounds and the average (CPRA rule IV.I)</label>
+  <label class="average-pays">Winning purse
+    <span class="payout-purse-wrap">$<input type="text" inputmode="decimal" name="winning_purse" class="payout-purse"
+      value="{{ winning_purse|purse_value }}" placeholder="from the secretary"></span>
+  </label>
+  <p class="settings-hint">Enter the winning purse from the secretary{{ ' (for the team; it\'s halved, since money here is per man)' if event.is_team }}.
+  The short go's money (what its own paytable pays) comes off the top, and the rest is divided by the rulebook:
+  e.g. two go-rounds and an average: ÷ 7, each go-round gets 2 parts and the average 3. Go-rounds and the average
+  then use their share as the purse for their % paytable, so you still choose how many places pay.
+  Save to recalculate.</p>
+  {% if purse_split %}
+  <div class="split-breakdown">
+    {% if split.on %}
+    <p><strong>Now:</strong> {{ format_money(split.total) }}{% if split.per_man %} ÷ 2 per man = {{ format_money(split.total / 2) }}{% endif %}
+    {% if split.short_go_round %} − short go {{ format_money(split.short_go_money) }} = {{ format_money(split.remaining) }}{% endif %}{% if split.shares[2] > 1 %} ÷ {{ split.shares[2] }} = {{ format_money(split.unit) }} a part{% endif %}.
+    {% for n, p in split.purses.items() if n != 0 %}{{ label_for[n] }} {{ format_money(p) }}{{ ', ' if not loop.last }}{% endfor %}{% if split.purses.get(0) %}; average {{ format_money(split.purses[0]) }}{% endif %}.</p>
+    {% endif %}
+    {% for msg in split.problems %}<p class="paytable-warn">{{ msg }}</p>{% endfor %}
+  </div>
+  {% endif %}
+
+  <h3 class="money-subhead">All-around</h3>
+  <label class="all-around-toggle"><input type="checkbox" name="all_around" value="1" {{ 'checked' if counts_all_around }}
+         style="width:auto; margin-right:6px;"> Counts toward the <a href="{{ url_for('all_around_page') }}">all-around</a></label>
+  <p class="settings-hint">The rodeo all-around goes to whoever wins the most money and competed in two or more
+  counting events. CPRA counts saddle bronc, bareback, bull riding, tie-down roping, steer wrestling and team roping;
+  not barrel racing, breakaway, novice or steer riding.{% if counts_all_around_guess %} Ticked from the event's name
+  until you save this page.{% endif %}</p>
+
+  <button type="submit">Save what {{ event.name }} pays</button>
+</form>
+{% endif %}
+
+<form method="post" class="card-form" id="starting">
+  <input type="hidden" name="action" value="starting">
+  <h2>Starting earnings
+    <span class="tip" tabindex="0">?
+      <span class="tip-bubble">For finals and similar events: money a contestant brings into
+      {{ event.name }} (e.g. season earnings). It's added to their round and average money for their total
+      money won. Leave blank for none.{% if event.is_team %} Team roping is per man, so header and heeler each have
+      their own.{% endif %}</span>
+    </span>
+  </h2>
+  {% if people %}
+  <table class="list starting-table">
+    <tr><th>Contestant</th><th>Hometown</th><th>Starting earnings</th><th>Won here</th><th>Total money won</th></tr>
+    {% for p in people|sort(attribute='name') %}
+    <tr>
+      <td>{{ p.name }}</td>
+      <td>{{ p.hometown }}</td>
+      <td><span class="payout-purse-wrap">$<input type="text" inputmode="decimal" name="start_{{ p.competitor_id }}"
+                 value="{{ p.starting|purse_value if p.starting else '' }}" aria-label="Starting earnings for {{ p.name }}"></span></td>
+      <td>{{ format_money(p.total - p.starting) if (p.total - p.starting) else '' }}</td>
+      <td><strong>{{ format_money(p.total) if p.total else '' }}</strong></td>
+    </tr>
+    {% endfor %}
+  </table>
+  <button type="submit">Save starting earnings</button>
+  {% else %}
+  <p><em>No contestants in this event yet.</em></p>
+  {% endif %}
+</form>
+
+<script>
+(function() {
+  const TABLES = {{ tables_json|tojson }};
+  const fmt = v => '$' + v.toLocaleString(undefined, {minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2});
+  const num = v => { const n = parseFloat(String(v).replace(/[$,\s]/g, '')); return isNaN(n) ? 0 : n; };
+  function refreshRow(row) {
+    const sel = row.querySelector('.payout-table');
+    const purseWrap = row.querySelector('.payout-purse-wrap');
+    const na = row.querySelector('.payout-purse-na');
+    const purse = row.querySelector('.payout-purse');
+    const preview = row.querySelector('.payout-preview');
+    const t = TABLES[sel.value];
+    const pct = t && t.kind === 'percent';
+    purseWrap.style.display = pct ? '' : 'none';
+    na.style.display = t && !pct ? '' : 'none';
+    if (!t) { preview.textContent = 'Pays nothing'; preview.classList.add('settings-hint'); return; }
+    preview.classList.remove('settings-hint');
+    const n = t.values.length;
+    if (pct) {
+      const p = num(purse.value);
+      if (!p) { preview.innerHTML = `<span class="paytable-warn">Enter the purse</span> (${t.values.map(v => v + '%').join(' · ')})`; return; }
+      const amts = t.values.map(v => Math.round(p * v) / 100);
+      preview.textContent = `${n} place${n === 1 ? '' : 's'}: ${amts.map(fmt).join(' · ')}`;
+    } else {
+      preview.textContent = `${n} place${n === 1 ? '' : 's'}: ${t.values.map(fmt).join(' · ')}`;
+    }
+  }
+  const rows = Array.from(document.querySelectorAll('.payout-row'));
+  rows.forEach(row => {
+    row.addEventListener('input', () => refreshRow(row));
+    row.addEventListener('change', () => refreshRow(row));
+    refreshRow(row);
+  });
+  document.querySelectorAll('.copy-down').forEach(btn => btn.addEventListener('click', () => {
+    const row = btn.closest('.payout-row');
+    const idx = rows.indexOf(row);
+    rows.slice(idx + 1).filter(r => r.dataset.number !== '0').forEach(r => {
+      r.querySelector('.payout-table').value = row.querySelector('.payout-table').value;
+      r.querySelector('.payout-purse').value = row.querySelector('.payout-purse').value;
+      refreshRow(r);
+    });
+  }));
+})();
+</script>
+{% endblock %}

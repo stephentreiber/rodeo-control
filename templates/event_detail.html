@@ -141,6 +141,18 @@
              data-endpoint="/competitors/{{ e.competitor_id }}/update_field" data-field="name" data-competitor-id="{{ e.competitor_id }}">
       <input type="text" class="edit-field hometown-field" value="{{ e.hometown }}" placeholder="hometown" {{ 'disabled' if e.round_locked }}
              data-endpoint="/competitors/{{ e.competitor_id }}/update_field" data-field="hometown" data-competitor-id="{{ e.competitor_id }}">
+      {% if e.show_entry_no %}
+      <form method="post" action="{{ url_for('set_entry_no', eid=e.id) }}" class="entry-no-form"
+            title="Which of this contestant's entries this is. Their (2) stays (2) in every round.">
+        <label>Entry
+          <select name="entry_no" onchange="this.form.submit()" {{ 'disabled' if e.round_locked }}>
+            {% for n in range(1, [e.entry_no, 2]|max + 2) %}
+            <option value="{{ n }}" {{ 'selected' if n == e.entry_no }}>({{ n }})</option>
+            {% endfor %}
+          </select>
+        </label>
+      </form>
+      {% endif %}
     </td>
     {% if is_team_event %}
     <td class="editable-cell">
@@ -254,6 +266,7 @@
 {% endif %}
 
 <p><a href="{{ url_for('leaderboards', eid=event.id) }}">Go to leaderboards for this event →</a></p>
+<p><a href="{{ url_for('event_money_page', eid=event.id) }}">Money: what this event pays, starting earnings →</a></p>
 {% if not is_timed(event.scoring_type) %}
 <p><a href="{{ url_for('judge_scores_table', eid=event.id) }}">See/edit every judge's scores for this event →</a></p>
 {% endif %}
@@ -284,6 +297,13 @@
         {% for c in available %}
         <option value="{{ c.id }}">{{ c.name }}{% if c.hometown %} ({{ c.hometown }}){% endif %}</option>
         {% endfor %}
+        {% if enter_again %}
+        <optgroup label="Already in this round: add another entry">
+          {% for c in enter_again %}
+          <option value="{{ c.id }}">{{ c.name }} (another entry)</option>
+          {% endfor %}
+        </optgroup>
+        {% endif %}
       </select>
       <button type="submit">+ Add to Draw</button>
     </form>
@@ -309,8 +329,8 @@
           <div class="copy-round-list">
             {% for c in copy_source_entries %}
             <label class="copy-round-item">
-              <input type="checkbox" name="competitor_id" value="{{ c.competitor_id }}" checked>
-              {{ c.name }}{% if c.hometown %} <span class="copy-round-hometown">({{ c.hometown }})</span>{% endif %}
+              <input type="checkbox" name="entry_id" value="{{ c.entry_id }}" checked>
+              {{ c.name }}{% if c.entry_label %} {{ c.entry_label }}{% endif %}{% if is_team_event and c.partner_name %}/{{ c.partner_name }}{% endif %}{% if c.hometown %} <span class="copy-round-hometown">({{ c.hometown }})</span>{% endif %}
             </label>
             {% endfor %}
           </div>

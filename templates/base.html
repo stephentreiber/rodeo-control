@@ -69,6 +69,7 @@
       <button type="button" class="nav-dropdown-toggle">Events <span class="nav-caret">▾</span></button>
       <div class="nav-dropdown-menu">
         <a href="{{ url_for('events') }}">All Events</a>
+        <a href="{{ url_for('all_around_page') }}">All-Around</a>
         {% if nav_events %}
         <div class="nav-dropdown-divider"></div>
         {% for ev in nav_events %}
@@ -85,6 +86,7 @@
         <a href="{{ url_for('import_page') }}">Import Draw</a>
         <a href="{{ url_for('guests_page') }}">Guests</a>
         <a href="{{ url_for('stock_page') }}">Stock</a>
+        <a href="{{ url_for('paytables_page') }}">Paytables</a>
         <a href="{{ url_for('fifty_fifty_page') }}">50/50</a>
         <div class="nav-dropdown-divider"></div>
         <a href="{{ url_for('announcer_screen') }}" target="_blank">Announcer Screen</a>
@@ -105,14 +107,14 @@
 </div>
 <div class="sticky-subnav" id="sticky-subnav">{% block subnav %}{% endblock %}</div>
 <main>
-  {% with messages = get_flashed_messages() %}
-    {% if messages %}
-      <div class="flash">{% for m in messages %}<p>{{ m }}</p>{% endfor %}</div>
-    {% endif %}
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, m in messages %}
+      <div class="flash{{ ' flash-success' if category == 'success' }}"><p>{{ m }}</p></div>
+    {% endfor %}
   {% endwith %}
   {% block content %}{% endblock %}
 </main>
-<footer class="build-stamp">Build 2026-12-03-i</footer>
+<footer class="build-stamp">Build 2026-12-08-c</footer>
 
 <a href="#top" id="back-to-top" class="back-to-top" title="Back to top">↑</a>
 

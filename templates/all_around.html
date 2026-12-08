@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>All-Around
+  <span class="tip" tabindex="0">?
+    <span class="tip-bubble">The rodeo all-around goes to the contestant who wins the most money at this rodeo and
+    entered and competed in {{ min_events }} or more of the counting events (CPRA rule III.A.20). Money is round money
+    plus average money, not starting earnings, and it's per man in team roping. Choose which events count on each
+    event's <strong>Money</strong> page. Exported as <code>all_around_leaderboard.xml</code>.</span>
+  </span>
+</h1>
+
+{% if not money_on %}
+<p class="money-off-note">Money is turned <strong>off</strong> in <a href="{{ url_for('settings') }}">Settings</a>,
+so there's no all-around yet.</p>
+{% endif %}
+
+<p class="all-around-events"><strong>Counting:</strong>
+  {% for e in counting %}<a href="{{ url_for('event_money_page', eid=e.id) }}">{{ e.name }}</a>{{ ', ' if not loop.last }}{% else %}<em>no events</em>{% endfor %}
+  {% if not_counting %}<br><span class="settings-hint">Not counting:
+    {% for e in not_counting %}<a href="{{ url_for('event_money_page', eid=e.id) }}">{{ e.name }}</a>{{ ', ' if not loop.last }}{% endfor %}</span>{% endif %}
+</p>
+
+{% if rows %}
+<table class="list money-board all-around-board">
+  <tr><th>#</th><th>Name</th><th>Hometown</th>
+    {% for e in counting %}<th>{{ e.name }}</th>{% endfor %}
+    <th>Total</th></tr>
+  {% for r in rows %}
+  <tr>
+    <td>{{ ('T' if r.tied else '') ~ r.place }}</td>
+    <td>{{ r.name }}</td>
+    <td>{{ r.hometown }}</td>
+    {% for e in counting %}
+    {% set amt = r.by_event_map.get(e.id) %}
+    <td>{% if amt is none %}<span class="settings-hint">–</span>{% elif amt %}{{ format_money(amt) }}{% else %}$0{% endif %}</td>
+    {% endfor %}
+    <td><strong>{{ format_money(r.total) }}</strong></td>
+  </tr>
+  {% endfor %}
+</table>
+<p class="settings-hint">"–" means they didn't compete in that event; "$0" means they competed but haven't won
+money in it.</p>
+{% elif money_on %}
+<p><em>Nobody qualifies yet. A contestant shows up here once they've competed in {{ min_events }} counting events
+and won money in at least one of them.</em></p>
+{% endif %}
+{% endblock %}

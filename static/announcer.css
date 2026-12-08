@@ -246,3 +246,7 @@ html, body {
 .announcer-judge-card.announcer-judge-ignored { border-color: #e5484d; }
 .announcer-judge-card.announcer-judge-ignored .announcer-judge-marks span,
 .announcer-judge-card.announcer-judge-ignored .announcer-judge-outcome { color: #ff6b6b; }
+
+/* Money won on a board row (only when money is turned on). */
+.announcer-board-money { color: #3ecf7a; font-weight: 700; margin-left: auto; padding: 0 12px; white-space: nowrap; }
+.announcer-stat-value.money { color: #3ecf7a; }

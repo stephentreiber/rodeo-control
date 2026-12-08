@@ -22,6 +22,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from database import get_conn, get_setting
+import money
 import results
 import scoring
 from xml_export import _team_names
@@ -70,20 +71,24 @@ def _event_rows(conn, event):
     placeholders = ",".join("?" * len(round_ids))
     no_score = conn.execute(
         f"""
-        SELECT c.name, COALESCE(pc.name, c.partner) as partner,
+        SELECT c.id as competitor_id, e.entry_no, c.name, COALESCE(pc.name, c.partner) as partner,
                GROUP_CONCAT(DISTINCT e.status) as statuses
         FROM entries e
         JOIN competitors c ON e.competitor_id = c.id
-        LEFT JOIN competitors pc ON c.partner_id = pc.id
+        LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
         WHERE e.round_id IN ({placeholders})
-        GROUP BY c.id
+        GROUP BY c.id, CASE WHEN ? THEN COALESCE(e.partner_id, c.partner_id) ELSE e.entry_no END
         HAVING SUM(CASE WHEN e.status = 'scored' THEN 1 ELSE 0 END) = 0
         """,
-        round_ids,
+        [*round_ids, 1 if event["is_team"] else 0],
     ).fetchall()
 
     scored = [dict(r) for r in scored]
     no_score = [dict(r) for r in no_score]
+    # A double entry's lines read "NAME (2)", same as the leaderboards.
+    doubled = results.double_entered(conn, event["id"])
+    for r in no_score:
+        r["entry_label"] = results.entry_label(r["entry_no"], r["competitor_id"] in doubled)
 
     # Same reasoning as the XML exports: a partner_id is a property of
     # the person, not this event, so only show it when this event is
@@ -128,7 +133,7 @@ def _write_cover_sheet(ws, rodeo_name, summary_rows):
     ws.freeze_panes = f"A{header_row + 1}"
 
 
-def _write_event_sheet(ws, rodeo_name, event, scored, no_score):
+def _write_event_sheet(ws, rodeo_name, event, scored, no_score, ev_money=None):
     scoring_type = event["scoring_type"]
     ws.column_dimensions["A"].width = 8
     ws.column_dimensions["B"].width = 32
@@ -153,7 +158,7 @@ def _write_event_sheet(ws, rodeo_name, event, scored, no_score):
 
     r = header_row + 1
     for row in scored:
-        full_name, _ = _team_names(row["name"], row["partner"])
+        full_name, _ = _team_names(row["name"], row["partner"], row.get("entry_label", ""))
         # Tie-aware rank ("T2") -- a committee working out payouts needs
         # to see ties, not an arbitrary 2 and 3.
         rank_value = results.place_label(row) if row.get("tied") else row["place"]
@@ -178,13 +183,48 @@ def _write_event_sheet(ws, rodeo_name, event, scored, no_score):
         ws.cell(row=r, column=1, value="No Qualifying Score").font = SECTION_FONT
         r += 1
         for row in no_score:
-            full_name, _ = _team_names(row["name"], row["partner"])
+            full_name, _ = _team_names(row["name"], row["partner"], row.get("entry_label", ""))
             statuses = ", ".join(
                 scoring.STATUS_LABELS.get(s, s) for s in (row["statuses"] or "").split(",") if s
             )
             ws.cell(row=r, column=2, value=full_name).font = BODY_FONT
             ws.cell(row=r, column=3, value=statuses).font = BODY_FONT
             r += 1
+
+    # Money won (only when money is turned on): per man, ranked by total
+    # -- starting earnings + each round's money + average money. Real
+    # numbers with a dollar format, so the committee can total them.
+    winners = [p for p in ev_money["people"] if p["total"] > 0] if ev_money else []
+    if winners:
+        r += 1
+        ws.cell(row=r, column=1, value="Money Won").font = SECTION_FONT
+        r += 1
+        numbers = ev_money["round_numbers"]
+        has_start = any(p["starting"] for p in winners)
+        money_headers = (["Rank", "Competitor", "Hometown"] + (["Starting"] if has_start else [])
+                         + [f"Round {n}" for n in numbers] + ["Average", "Total"])
+        for col, label in enumerate(money_headers, start=1):
+            cell = ws.cell(row=r, column=col, value=label)
+            cell.font = HEADER_FONT
+            cell.fill = HEADER_FILL
+            cell.alignment = CENTER
+        r += 1
+        for p in winners:
+            rank_value = f"T{p['place']}" if p["tied"] else p["place"]
+            values = ([rank_value, p["name"], p["hometown"]]
+                      + ([p["starting"] or None] if has_start else [])
+                      + [p["rounds"][n] or None for n in numbers] + [p["average"] or None, p["total"]])
+            for col, v in enumerate(values, start=1):
+                cell = ws.cell(row=r, column=col, value=v)
+                cell.font = BODY_FONT
+                if col == 1:
+                    cell.alignment = CENTER
+                if col > 3 and v is not None:
+                    cell.number_format = '"$"#,##0.00'
+            r += 1
+        for col in range(4, len(money_headers) + 1):
+            letter = ws.cell(row=1, column=col).column_letter
+            ws.column_dimensions[letter].width = max(ws.column_dimensions[letter].width or 0, 13)
 
     ws.freeze_panes = f"A{header_row + 1}"
 
@@ -207,7 +247,8 @@ def generate_scoring_report():
         scored, no_score = _event_rows(conn, event)
         summary_rows.append((event["name"], scoring.short_label(event["scoring_type"]), len(scored)))
         ws = wb.create_sheet(_safe_sheet_title(event["name"], used_titles))
-        _write_event_sheet(ws, rodeo_name, event, scored, no_score)
+        ev_money = money.event_money(conn, event) if money.enabled() else None
+        _write_event_sheet(ws, rodeo_name, event, scored, no_score, ev_money)
 
     conn.close()
 

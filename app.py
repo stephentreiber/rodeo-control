@@ -16,6 +16,7 @@ import database
 from database import get_conn, init_db, get_setting, set_setting, DEFAULT_SETTINGS
 import xml_export
 import results
+import money
 import importer
 import scoring
 import scoring_report
@@ -168,6 +169,8 @@ def inject_globals():
         "nav_active_round_number": get_setting("active_round_number"),
         "judge_names": _judge_names(),
         "enable_video_review": _video_review_enabled(),
+        "money_enabled": money.enabled(),
+        "money_split_unclaimed": money.split_unclaimed(),
         "theme_preset_key": theme_key,
         "theme_primary": theme["primary"],
         "theme_accent": theme["accent"],
@@ -313,6 +316,10 @@ def competitors():
 def delete_competitor(cid):
     conn = get_conn()
     conn.execute("DELETE FROM entries WHERE competitor_id = ?", (cid,))
+    conn.execute("DELETE FROM starting_earnings WHERE competitor_id = ?", (cid,))
+    # Nobody keeps pointing at them as a team partner.
+    conn.execute("UPDATE entries SET partner_id = NULL WHERE partner_id = ?", (cid,))
+    conn.execute("UPDATE competitors SET partner_id = NULL WHERE partner_id = ?", (cid,))
     conn.execute("DELETE FROM competitors WHERE id = ?", (cid,))
     conn.commit()
     conn.close()
@@ -363,6 +370,8 @@ def delete_event(eid):
     for rid in round_ids:
         conn.execute("DELETE FROM entries WHERE round_id = ?", (rid,))
     conn.execute("DELETE FROM rounds WHERE event_id = ?", (eid,))
+    conn.execute("DELETE FROM event_payouts WHERE event_id = ?", (eid,))
+    conn.execute("DELETE FROM starting_earnings WHERE event_id = ?", (eid,))
     conn.execute("DELETE FROM events WHERE id = ?", (eid,))
     conn.commit()
     conn.close()
@@ -442,7 +451,7 @@ def _get_live_panel_context(conn):
 
     raw_entries = conn.execute(
         """
-        SELECT e.id, e.competitor_id, e.draw_number, e.score_value, e.status, e.re_ride_taken,
+        SELECT e.id, e.competitor_id, e.entry_no, e.draw_number, e.score_value, e.status, e.re_ride_taken,
                e.penalty_note, e.pending_penalty, e.pending_penalty_note, e.pending_score,
                c.name, c.hometown,
                COALESCE(pc.name, c.partner) as partner,
@@ -451,7 +460,7 @@ def _get_live_panel_context(conn):
                EXISTS(SELECT 1 FROM judge_scores js WHERE js.entry_id = e.id AND js.outcome = 'RR') as has_rr_flag
         FROM entries e
         JOIN competitors c ON e.competitor_id = c.id
-        LEFT JOIN competitors pc ON c.partner_id = pc.id
+        LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
         WHERE e.round_id = ?
         ORDER BY e.draw_order
         """,
@@ -466,6 +475,8 @@ def _get_live_panel_context(conn):
         _aggregate_standings(conn, live_event["id"]) if live_event["scoring_type"] == "judged" else ([], None)
     )
     judge_count = _judge_count() if live_event["scoring_type"] == "judged" else 0
+    lines = results.entry_lines(conn, live_event["id"])
+    doubled = results.double_entered(conn, live_event["id"])
 
     panel_entries = []
     current_index = 0
@@ -474,7 +485,9 @@ def _get_live_panel_context(conn):
             {
                 "id": e["id"],
                 "draw_number": e["draw_number"],
-                "name": e["name"],
+                # The scorekeeper sees which entry this is ("NAME (2)").
+                "name": results.with_label(
+                    e["name"], results.entry_label(e["entry_no"], e["competitor_id"] in doubled)),
                 "hometown": e["hometown"],
                 "partner": e["partner"],
                 "partner_hometown": e["partner_hometown"],
@@ -500,7 +513,7 @@ def _get_live_panel_context(conn):
                 # entry where taking the lead doesn't hinge on a specific
                 # number (see the docstring on _announcer_to_lead).
                 "to_lead": _to_lead_for(
-                    agg_rows, agg_leader, live_event["scoring_type"], e["competitor_id"], e["status"], judge_count
+                    agg_rows, agg_leader, live_event["scoring_type"], lines.get(e["id"]), e["status"], judge_count
                 ),
             }
         )
@@ -559,7 +572,7 @@ def event_detail(eid):
             """
             SELECT e.id, e.round_id, e.competitor_id, e.draw_order, e.draw_number,
                    e.score_value, e.status, e.updated_at, e.re_ride_taken, e.penalty_note, e.pending_score,
-                   c.name, c.hometown, c.partner_id,
+                   c.name, c.hometown, COALESCE(e.partner_id, c.partner_id) as partner_id, e.entry_no,
                    COALESCE(pc.name, c.partner) as partner,
                    pc.hometown as partner_hometown,
                    COALESCE(e.draw_animal, '') as draw_animal,
@@ -567,7 +580,7 @@ def event_detail(eid):
                    EXISTS(SELECT 1 FROM judge_scores js WHERE js.entry_id = e.id AND js.outcome = 'RR') as has_rr_flag
             FROM entries e
             JOIN competitors c ON e.competitor_id = c.id
-            LEFT JOIN competitors pc ON c.partner_id = pc.id
+            LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
             JOIN rounds r ON e.round_id = r.id
             WHERE r.event_id = ?
             ORDER BY r.round_number, e.draw_order
@@ -580,14 +593,14 @@ def event_detail(eid):
             """
             SELECT e.id, e.round_id, e.competitor_id, e.draw_order, e.draw_number,
                    e.score_value, e.status, e.updated_at, e.re_ride_taken, e.penalty_note, e.pending_score,
-                   c.name, c.hometown, c.partner_id,
+                   c.name, c.hometown, COALESCE(e.partner_id, c.partner_id) as partner_id, e.entry_no,
                    COALESCE(pc.name, c.partner) as partner,
                    pc.hometown as partner_hometown,
                    COALESCE(e.draw_animal, '') as draw_animal,
                    EXISTS(SELECT 1 FROM judge_scores js WHERE js.entry_id = e.id AND js.outcome = 'RR') as has_rr_flag
             FROM entries e
             JOIN competitors c ON e.competitor_id = c.id
-            LEFT JOIN competitors pc ON c.partner_id = pc.id
+            LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
             WHERE e.round_id = ? ORDER BY e.draw_order
             """,
             (current_round_key,),
@@ -636,6 +649,28 @@ def event_detail(eid):
             e["judges_display"] = _judges_display(conn, e["id"], judge_count)
 
     entered_ids = {e["competitor_id"] for e in entries} if current_round_key != "all" else set()
+    entered_keys = ({(e["competitor_id"], e["entry_no"], e["partner_id"]) for e in entries}
+                    if current_round_key != "all" else set())
+    # Contestants already in this round, offered again as a second entry
+    # (roughstock double entries). Not for team events: a different team
+    # is a different header/heeler pair, entered as its own row.
+    enter_again = []
+    if current_round_key != "all" and not event["is_team"]:
+        seen = set()
+        for e in entries:
+            if e["competitor_id"] not in seen and (e["name"] or "").strip():
+                seen.add(e["competitor_id"])
+                enter_again.append({"id": e["competitor_id"], "name": e["name"], "hometown": e["hometown"]})
+        enter_again.sort(key=lambda c: c["name"])
+    # Draw-sheet entry number control: shown for anyone entered more than
+    # once in this event (double entries, and re-ride pairs).
+    doubled = results.double_entered(conn, eid)
+    multi = {r[0] for r in conn.execute(
+        """SELECT e.competitor_id FROM entries e JOIN rounds r ON r.id = e.round_id
+           WHERE r.event_id = ? GROUP BY e.competitor_id, r.round_number HAVING COUNT(*) > 1""", (eid,))}
+    for e in entries:
+        e["entry_label"] = results.entry_label(e["entry_no"], e["competitor_id"] in doubled)
+        e["show_entry_no"] = (not event["is_team"]) and (e["competitor_id"] in doubled or e["competitor_id"] in multi)
     available = []
     if current_round_key != "all":
         available = conn.execute("SELECT * FROM competitors ORDER BY name").fetchall()
@@ -659,9 +694,11 @@ def event_detail(eid):
     if copy_source_id and any(str(r["id"]) == copy_source_id for r in other_rounds):
         copy_source_entries = conn.execute(
             """
-            SELECT c.id as competitor_id, c.name, c.hometown
+            SELECT e.id as entry_id, c.id as competitor_id, e.entry_no, e.partner_id, c.name, c.hometown,
+                   pc.name as partner_name
             FROM entries e
             JOIN competitors c ON e.competitor_id = c.id
+            LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
             WHERE e.round_id = ? AND c.name != ''
             ORDER BY e.draw_order
             """,
@@ -669,7 +706,11 @@ def event_detail(eid):
         ).fetchall()
         # Don't re-offer anyone already entered in the round being built --
         # they'd just show up as an accidental duplicate entry if checked.
-        copy_source_entries = [c for c in copy_source_entries if c["competitor_id"] not in entered_ids]
+        copy_source_entries = [
+            dict(c, entry_label=results.entry_label(c["entry_no"], c["competitor_id"] in doubled))
+            for c in copy_source_entries
+            if (c["competitor_id"], c["entry_no"], c["partner_id"]) not in entered_keys
+        ]
     else:
         copy_source_id = ""
 
@@ -699,6 +740,7 @@ def event_detail(eid):
         current_round=current_round_row,
         entries=entries,
         available=available,
+        enter_again=enter_again,
         other_rounds=other_rounds,
         copy_source_id=copy_source_id,
         copy_source_entries=copy_source_entries,
@@ -1404,6 +1446,69 @@ def round_scoring(rid):
     return redirect(url_for("event_detail", eid=row["event_id"], round=rid))
 
 
+# ---------- Double entries (see results.py "Entry lines") ----------
+def _round_number_entries(conn, round_id, competitor_id, exclude_entry_id=None):
+    """This competitor's entries across every performance sharing this
+    round's round number in the same event (id, entry_no, status)."""
+    return conn.execute(
+        """SELECT e.id, e.entry_no, COALESCE(e.status, 'pending') as status
+           FROM entries e JOIN rounds r ON r.id = e.round_id
+           JOIN rounds me ON me.id = ? AND me.event_id = r.event_id AND me.round_number = r.round_number
+           WHERE e.competitor_id = ? AND e.id != ?""",
+        (round_id, competitor_id, exclude_entry_id or 0),
+    ).fetchall()
+
+
+def _free_entry_no(conn, round_id, competitor_id, exclude_entry_id=None):
+    """The lowest entry number this competitor isn't already using in this
+    round number -- 1 normally, 2 for a second entry."""
+    used = {r["entry_no"] for r in _round_number_entries(conn, round_id, competitor_id, exclude_entry_id)}
+    n = 1
+    while n in used:
+        n += 1
+    return n
+
+
+def _entry_no_for_new_entry(conn, entry_id):
+    """Entry number for an entry that has just been given a competitor who
+    may already be in this round number (a late entry or re-ride reserve
+    row typed in as an existing contestant). If they have a re-ride
+    granted and not yet ridden, this is that re-ride -- same entry number;
+    otherwise it's a further entry (a double entry)."""
+    me = conn.execute("SELECT round_id, competitor_id FROM entries WHERE id = ?", (entry_id,)).fetchone()
+    others = _round_number_entries(conn, me["round_id"], me["competitor_id"], entry_id)
+    by_no = {}
+    for r in others:
+        by_no.setdefault(r["entry_no"], []).append(r["status"])
+    for n in sorted(by_no):
+        if all(st == "re_ride" for st in by_no[n]):
+            return n
+    return _free_entry_no(conn, me["round_id"], me["competitor_id"], entry_id)
+
+
+@app.route("/entries/<int:eid>/entry_no", methods=["POST"])
+def set_entry_no(eid):
+    """Which of a double-entered contestant's entries this is: their
+    "(2)" stays "(2)" in every round, so if a draw lists them in the other
+    order the scorekeeper switches it here."""
+    try:
+        n = max(1, min(9, int(request.form.get("entry_no", "1"))))
+    except ValueError:
+        n = 1
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT e.round_id, r.event_id FROM entries e JOIN rounds r ON r.id = e.round_id WHERE e.id = ?", (eid,)
+    ).fetchone()
+    if row:
+        conn.execute("UPDATE entries SET entry_no = ? WHERE id = ?", (n, eid))
+        conn.commit()
+    conn.close()
+    xml_export.export_all()
+    if not row:
+        return redirect(url_for("events"))
+    return redirect(request.referrer or url_for("event_detail", eid=row["event_id"], round=row["round_id"]))
+
+
 @app.route("/rounds/<int:rid>/add_competitor", methods=["POST"])
 def add_to_round(rid):
     cid = request.form["competitor_id"]
@@ -1412,12 +1517,16 @@ def add_to_round(rid):
     next_order = conn.execute(
         "SELECT COALESCE(MAX(draw_order), 0) + 1 as n FROM entries WHERE round_id = ?", (rid,)
     ).fetchone()["n"]
+    # Already in this round number -> this is their next entry (a double
+    # entry), numbered so it places and gets paid separately.
+    entry_no = _free_entry_no(conn, rid, cid)
     conn.execute(
-        "INSERT INTO entries (round_id, competitor_id, draw_order, status) VALUES (?, ?, ?, 'pending')",
-        (rid, cid, next_order),
+        "INSERT INTO entries (round_id, competitor_id, draw_order, status, entry_no) VALUES (?, ?, ?, 'pending', ?)",
+        (rid, cid, next_order, entry_no),
     )
     conn.commit()
     conn.close()
+    xml_export.export_all()
     return redirect(url_for("event_detail", eid=eid, round=rid))
 
 
@@ -1438,29 +1547,38 @@ def copy_competitors_to_round(rid):
     showing round 1's now-stale stock until someone happens to overwrite
     it.
     """
-    competitor_ids = request.form.getlist("competitor_id")
+    source_entry_ids = request.form.getlist("entry_id")
     conn = get_conn()
     eid = conn.execute("SELECT event_id FROM rounds WHERE id = ?", (rid,)).fetchone()["event_id"]
 
-    existing_ids = {
-        r["competitor_id"]
-        for r in conn.execute("SELECT competitor_id FROM entries WHERE round_id = ?", (rid,))
+    # Copied per entry line, so a double-entered contestant's entry 2 (or a
+    # header's second team) comes across as itself: same entry number and
+    # same partner.
+    existing = {
+        (r["competitor_id"], r["entry_no"], r["partner_id"])
+        for r in conn.execute("SELECT competitor_id, entry_no, partner_id FROM entries WHERE round_id = ?", (rid,))
     }
     next_order = conn.execute(
         "SELECT COALESCE(MAX(draw_order), 0) + 1 as n FROM entries WHERE round_id = ?", (rid,)
     ).fetchone()["n"]
 
     added = 0
-    for cid in competitor_ids:
-        cid = int(cid)
-        if cid in existing_ids:
+    for src_id in source_entry_ids:
+        src = conn.execute(
+            """SELECT e.competitor_id, e.entry_no, e.partner_id FROM entries e JOIN rounds r ON r.id = e.round_id
+               WHERE e.id = ? AND r.event_id = ?""", (int(src_id), eid)).fetchone()
+        if not src:
+            continue
+        key = (src["competitor_id"], src["entry_no"], src["partner_id"])
+        if key in existing:
             continue  # already in this round -- don't create a duplicate entry
         conn.execute(
-            "INSERT INTO entries (round_id, competitor_id, draw_order, status) VALUES (?, ?, ?, 'pending')",
-            (rid, cid, next_order),
+            "INSERT INTO entries (round_id, competitor_id, draw_order, status, entry_no, partner_id) "
+            "VALUES (?, ?, ?, 'pending', ?, ?)",
+            (rid, src["competitor_id"], next_order, src["entry_no"], src["partner_id"]),
         )
         next_order += 1
-        existing_ids.add(cid)
+        existing.add(key)
         added += 1
 
     conn.commit()
@@ -1505,9 +1623,9 @@ def add_late_entry(rid):
         "SELECT COALESCE(MAX(draw_number), 0) + 1 as n FROM entries WHERE round_id = ?", (rid,)
     ).fetchone()["n"]
     cur2 = conn.execute(
-        "INSERT INTO entries (round_id, competitor_id, draw_order, draw_number, status) "
-        "VALUES (?, ?, ?, ?, 'pending')",
-        (rid, new_competitor_id, next_order, next_draw_number),
+        "INSERT INTO entries (round_id, competitor_id, draw_order, draw_number, status, partner_id) "
+        "VALUES (?, ?, ?, ?, 'pending', ?)",
+        (rid, new_competitor_id, next_order, next_draw_number, partner_id if is_team_event else None),
     )
     new_entry_id = cur2.lastrowid
     conn.commit()
@@ -1695,11 +1813,25 @@ def update_competitor_field(cid):
             if updates:
                 params.append(target_id)
                 conn.execute(f"UPDATE competitors SET {', '.join(updates)} WHERE id = ?", params)
+            moved = [r[0] for r in conn.execute("SELECT id FROM entries WHERE competitor_id = ?", (cid,))]
             conn.execute("UPDATE entries SET competitor_id = ? WHERE competitor_id = ?", (target_id, cid))
+            # If the surviving record is already in that round number, the
+            # moved entry is either their re-ride or a second (double) entry
+            # -- see _entry_no_for_new_entry.
+            for moved_id in moved:
+                conn.execute("UPDATE entries SET entry_no = ? WHERE id = ?",
+                             (_entry_no_for_new_entry(conn, moved_id), moved_id))
+            conn.execute("UPDATE entries SET partner_id = ? WHERE partner_id = ?", (target_id, cid))
             # Nothing else should still reference the merged-away id, but
             # a team-roping partner link could -- repoint it rather than
             # leave a dangling foreign key.
             conn.execute("UPDATE competitors SET partner_id = ? WHERE partner_id = ?", (target_id, cid))
+            # Carry starting earnings over too; if both records had an
+            # amount for the same event, the surviving record's stands.
+            conn.execute(
+                "UPDATE OR IGNORE starting_earnings SET competitor_id = ? WHERE competitor_id = ?", (target_id, cid)
+            )
+            conn.execute("DELETE FROM starting_earnings WHERE competitor_id = ?", (cid,))
             conn.execute("DELETE FROM competitors WHERE id = ?", (cid,))
             # The merged-in record's name (now the surviving one) might
             # newly match some other unlinked competitor's partner text
@@ -1956,7 +2088,7 @@ def whos_up_page():
         FROM whos_up w
         LEFT JOIN entries e ON w.entry_id = e.id
         LEFT JOIN competitors c ON e.competitor_id = c.id
-        LEFT JOIN competitors pc ON c.partner_id = pc.id
+        LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
         LEFT JOIN rounds r ON e.round_id = r.id
         LEFT JOIN events ev ON r.event_id = ev.id
         LEFT JOIN guests g ON w.guest_id = g.id
@@ -1984,7 +2116,8 @@ def whos_up_page():
 
     # Score and rank fields are already computed for the XML export, so
     # read them back from there instead of duplicating the ranking logic.
-    extra = {"round_score": "", "round_rank": "", "aggregate_rank": "", "aggregate_score": ""}
+    extra = {"round_score": "", "round_rank": "", "aggregate_rank": "", "aggregate_score": "",
+             "round_money": "", "total_money": ""}
     try:
         xml_path = os.path.join(get_setting("export_folder"), "whos_up.xml")
         tree = ET.parse(xml_path)
@@ -2218,7 +2351,7 @@ def _judge_live_entry(conn):
         FROM whos_up w
         LEFT JOIN entries e ON w.entry_id = e.id
         LEFT JOIN competitors c ON e.competitor_id = c.id
-        LEFT JOIN competitors pc ON c.partner_id = pc.id
+        LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
         LEFT JOIN rounds r ON e.round_id = r.id
         LEFT JOIN events ev ON r.event_id = ev.id
         WHERE w.id = 1
@@ -2559,7 +2692,7 @@ def _combine_team_hometowns(hometown, partner_hometown):
     return f"{hometown}/{partner_hometown}"
 
 
-def _round_board_rows(conn, round_ids, scoring_type, is_team, limit=None):
+def _round_board_rows(conn, round_ids, scoring_type, is_team, limit=None, money_by_line=None):
     """Round-leaderboard rows for a specific set of round ids -- ranked,
     with team roping's header/heeler combined into one display name
     (see xml_export._team_names) and hometown (see
@@ -2571,17 +2704,20 @@ def _round_board_rows(conn, round_ids, scoring_type, is_team, limit=None):
         rows = rows[:limit]
     result = []
     for r in rows:
-        display_name, _ = xml_export._team_names(r["name"], r["partner"] if is_team else "")
+        # Double entries read "NAME (2)" (see results.entry_label).
+        display_name, _ = xml_export._team_names(r["name"], r["partner"] if is_team else "", r["entry_label"])
         display_hometown = _combine_team_hometowns(r["hometown"], r["partner_hometown"] if is_team else "")
         result.append({
             "name": display_name, "hometown": display_hometown,
             "display": scoring.format_number(r["score_value"], scoring_type),
             "rank": results.place_label(r),  # tie-aware: "T1", "T1", "3"
+            # Round money (see money.py): blank until the round is complete.
+            "money": money.format_money(money_by_line.get(r["line"])) if money_by_line else "",
         })
     return result
 
 
-def _aggregate_board_rows(conn, round_ids, scoring_type, is_team, limit=None):
+def _aggregate_board_rows(conn, round_ids, scoring_type, is_team, limit=None, money_by_line=None):
     """Aggregate-leaderboard rows (every round in the event combined) --
     same team-name/hometown combining as _round_board_rows above, and
     the same more-head-always-outranks-fewer-head ranking rule used
@@ -2592,12 +2728,15 @@ def _aggregate_board_rows(conn, round_ids, scoring_type, is_team, limit=None):
         rows = rows[:limit]
     result = []
     for r in rows:
-        display_name, _ = xml_export._team_names(r["name"], r["partner"] if is_team else "")
+        # Double entries read "NAME (2)" (see results.entry_label).
+        display_name, _ = xml_export._team_names(r["name"], r["partner"] if is_team else "", r["entry_label"])
         display_hometown = _combine_team_hometowns(r["hometown"], r["partner_hometown"] if is_team else "")
         total_str = scoring.format_number(r["total"], scoring_type)
         result.append({
             "name": display_name, "hometown": display_hometown, "display": f"{total_str}/{r['head']}",
             "rank": results.place_label(r),  # tie-aware: "T1", "T1", "3"
+            # Average money (see money.py): blank until the average pays.
+            "money": money.format_money(money_by_line.get(r["line"])) if money_by_line else "",
         })
     return result
 
@@ -2630,16 +2769,39 @@ def leaderboards(eid):
     is_live_event = (live_event_id == str(eid))
     active_round_number = get_setting("active_round_number") if is_live_event else None
 
+    money_on = money.enabled()
+    ev_money = money.event_money(conn, event) if money_on else None
+
     round_board = []
+    round_money_note = ""
     if active_round_number and active_round_number in [str(n) for n in round_number_groups]:
         matching_round_ids = [r["id"] for r in rounds if str(r["round_number"]) == active_round_number]
-        round_board = _round_board_rows(conn, matching_round_ids, event["scoring_type"], event["is_team"])
+        round_money = ev_money["rounds"].get(int(active_round_number)) if ev_money else None
+        round_board = _round_board_rows(conn, matching_round_ids, event["scoring_type"], event["is_team"],
+                                        money_by_line=round_money)
+        if ev_money and money.payout_setting(conn, eid, int(active_round_number)):
+            st = money.round_status(conn, eid, int(active_round_number))
+            if not st["complete"]:
+                round_money_note = f"Round money shows once everyone has competed ({st['waiting']} still to go)."
 
     # Aggregate always combines every round in this event -- no manual
     # round selection. Two people scoring in round 1 and round 2 of the
     # same event get their scores summed together automatically.
     all_round_ids = [r["id"] for r in rounds]
-    agg_board = _aggregate_board_rows(conn, all_round_ids, event["scoring_type"], event["is_team"])
+    agg_board = _aggregate_board_rows(conn, all_round_ids, event["scoring_type"], event["is_team"],
+                                      money_by_line=ev_money["average"] if ev_money else None)
+    avg_money_note = ""
+    if ev_money and ev_money["average_plan"]["setting"]:
+        plan = ev_money["average_plan"]
+        if plan["live"]:
+            avg_money_note = "Average money is paying live."
+        elif plan["paying"]:
+            covers = plan["covers"]
+            avg_money_note = ("Average money paid on all rounds." if len(covers) == len(round_number_groups)
+                              else f"Average money paid on Rounds {', '.join(map(str, covers))}.")
+        else:
+            avg_money_note = f"Average money pays after Round {plan['after']} (waiting on Round {plan['waiting_on']})."
+    money_board = [p for p in ev_money["people"] if p["total"] > 0] if ev_money else []
 
     conn.close()
     return render_template(
@@ -2652,6 +2814,13 @@ def leaderboards(eid):
         agg_board=agg_board,
         active_round_number=active_round_number,
         agg_is_live=is_live_event,
+        money_on=money_on,
+        money_board=money_board,
+        round_numbers=ev_money["round_numbers"] if ev_money else [],
+        round_money_note=round_money_note,
+        avg_money_note=avg_money_note,
+        format_money=money.format_money,
+        has_starting=any(p["starting"] for p in money_board),
     )
 
 
@@ -2687,7 +2856,7 @@ def _aggregate_standings(conn, event_id):
     return rows, results.leader(rows)
 
 
-def _to_lead_for(rows, leader, scoring_type, competitor_id, entry_status, judge_count):
+def _to_lead_for(rows, leader, scoring_type, line, entry_status, judge_count):
     """What this contestant needs to post on THIS ride to take over 1st
     in the aggregate standings, given already-fetched _aggregate_standings
     results -- see _announcer_to_lead below for the full reasoning.
@@ -2695,7 +2864,7 @@ def _to_lead_for(rows, leader, scoring_type, competitor_id, entry_status, judge_
     hinge on hitting a particular score."""
     if scoring_type != "judged" or entry_status == "scored" or leader is None:
         return ""
-    own = next((r for r in rows if r["competitor_id"] == competitor_id), None)
+    own = results.find(rows, line)  # this entry line (see results.line_key)
     own_total = own["total"] if own else 0
     own_head = own["head"] if own else 0
     if own_head + 1 != leader["head"]:
@@ -2705,7 +2874,7 @@ def _to_lead_for(rows, leader, scoring_type, competitor_id, entry_status, judge_
     return scoring.format_number(needed_score, "judged")
 
 
-def _announcer_to_lead(conn, event_id, scoring_type, competitor_id, entry_status):
+def _announcer_to_lead(conn, event_id, scoring_type, line, entry_status):
     """What this contestant needs to post on THIS ride to take over 1st in
     the aggregate standings -- takes over the same slot Agg Rank
     normally shows on the announcer screen, but only before a score
@@ -2726,7 +2895,7 @@ def _announcer_to_lead(conn, event_id, scoring_type, competitor_id, entry_status
     leave them on the SAME head count as the leader is there an actual
     number to chase."""
     rows, leader = _aggregate_standings(conn, event_id)
-    return _to_lead_for(rows, leader, scoring_type, competitor_id, entry_status, _judge_count())
+    return _to_lead_for(rows, leader, scoring_type, line, entry_status, _judge_count())
 
 
 def _announcer_current_contestant(conn):
@@ -2740,7 +2909,7 @@ def _announcer_current_contestant(conn):
                c.notes as c_notes,
                COALESCE(e.draw_animal, '') as e_draw_animal,
                ev.id as event_id, ev.name as event_name, ev.scoring_type,
-               e.status as entry_status, e.competitor_id,
+               e.status as entry_status, e.competitor_id, e.id as entry_id, e.entry_no,
                r.name as round_name,
                w.guest_id,
                g.name as g_name, g.hometown as g_hometown,
@@ -2748,7 +2917,7 @@ def _announcer_current_contestant(conn):
         FROM whos_up w
         LEFT JOIN entries e ON w.entry_id = e.id
         LEFT JOIN competitors c ON e.competitor_id = c.id
-        LEFT JOIN competitors pc ON c.partner_id = pc.id
+        LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
         LEFT JOIN rounds r ON e.round_id = r.id
         LEFT JOIN events ev ON r.event_id = ev.id
         LEFT JOIN guests g ON w.guest_id = g.id
@@ -2764,14 +2933,19 @@ def _announcer_current_contestant(conn):
             "event_name": "", "round_name": "",
         }
     elif row and row["c_name"]:
+        # The announcer sees which entry of a double-entered contestant
+        # this is ("NAME (2)"); the Who's Up lower third does not.
+        label = results.entry_label(
+            row["entry_no"], row["competitor_id"] in results.double_entered(conn, row["event_id"]))
         current = {
-            "name": row["c_name"], "hometown": row["c_hometown"], "sponsor": row["c_sponsor"],
+            "name": results.with_label(row["c_name"], label), "hometown": row["c_hometown"], "sponsor": row["c_sponsor"],
             "partner": row["c_partner"], "partner_hometown": row["c_partner_hometown"] or "",
             "draw_animal": row["e_draw_animal"], "notes": row["c_notes"],
             "event_name": row["event_name"], "round_name": row["round_name"],
         }
 
-    extra = {"round_score": "", "round_rank": "", "aggregate_rank": "", "aggregate_score": "", "time_plus_penalty": ""}
+    extra = {"round_score": "", "round_rank": "", "aggregate_rank": "", "aggregate_score": "", "time_plus_penalty": "",
+             "round_money": "", "total_money": ""}
     try:
         xml_path = os.path.join(get_setting("export_folder"), "whos_up.xml")
         tree = ET.parse(xml_path)
@@ -2785,7 +2959,7 @@ def _announcer_current_contestant(conn):
     extra["to_lead"] = ""
     if row and row["event_id"] and current is not None and not row["guest_id"]:
         extra["to_lead"] = _announcer_to_lead(
-            conn, row["event_id"], row["scoring_type"], row["competitor_id"], row["entry_status"]
+            conn, row["event_id"], row["scoring_type"], results.entry_line(conn, row["entry_id"]), row["entry_status"]
         )
     return current, extra
 
@@ -2871,11 +3045,14 @@ def _announcer_live_boards(conn):
             round_board = _round_board_rows(
                 conn, matching_round_ids, event["scoring_type"], event["is_team"],
                 limit=ANNOUNCER_ROUND_BOARD_LIMIT,
+                money_by_line=(money.round_money(conn, event, int(active_round_number))
+                               if money.enabled() and str(active_round_number).isdigit() else None),
             )
 
     all_round_ids = [r["id"] for r in rounds]
     agg_board = _aggregate_board_rows(
         conn, all_round_ids, event["scoring_type"], event["is_team"], limit=ANNOUNCER_AGG_BOARD_LIMIT,
+        money_by_line=money.average_money(conn, event) if money.enabled() else None,
     )
 
     return round_board, agg_board, live_event_name, live_round_name
@@ -3202,10 +3379,17 @@ def import_finalize():
         event_id = _get_or_create_event(conn, rnd["event_name"], rnd["scoring_type"])
         round_id = _get_or_create_round(conn, event_id, rnd["round_name"], rnd["round_number"])
 
-        existing_competitor_ids = {
-            r["competitor_id"]
-            for r in conn.execute("SELECT competitor_id FROM entries WHERE round_id = ?", (round_id,))
-        }
+        event_is_team = bool(conn.execute("SELECT is_team FROM events WHERE id = ?", (event_id,)).fetchone()["is_team"])
+        # Double entries: the same contestant (or, for team events, the
+        # same header/heeler pair) can appear more than once in a draw.
+        # Count how many times each is already in this round, so importing
+        # the same draw twice still doesn't duplicate anyone, while a
+        # second appearance in the file becomes their second entry.
+        already_in_round = {}
+        for r in conn.execute("SELECT competitor_id, partner_id FROM entries WHERE round_id = ?", (round_id,)):
+            k = (r["competitor_id"], r["partner_id"] if event_is_team else None)
+            already_in_round[k] = already_in_round.get(k, 0) + 1
+        seen_in_file = {}
         # Rounds can be merged (e.g. multiple source performances renamed
         # to the same "Round 1"), so draw_order must be a fresh running
         # sequence for this destination round, not just the original
@@ -3264,6 +3448,7 @@ def import_finalize():
             hometown = e["hometown"]
             draw_animal = e["draw_animal"]
             partner = e["partner"]
+            partner_id = None
 
             before = conn.execute("SELECT COUNT(*) as n FROM competitors").fetchone()["n"]
             competitor_id = _get_or_create_competitor(conn, name, hometown, partner, draw_animal)
@@ -3288,16 +3473,30 @@ def import_finalize():
                     (competitor_id, partner_id, competitor_id),
                 )
 
-            if competitor_id in existing_competitor_ids:
+            k = (competitor_id, partner_id if event_is_team else None)
+            seen_in_file[k] = seen_in_file.get(k, 0) + 1
+            if seen_in_file[k] <= already_in_round.get(k, 0):
                 continue  # already drawn into this round, don't duplicate
 
+            if event_is_team:
+                # The same pair keeps its entry number from earlier rounds;
+                # a header's other team gets the next one.
+                prior = conn.execute(
+                    """SELECT e.entry_no FROM entries e JOIN rounds r ON r.id = e.round_id
+                       WHERE r.event_id = ? AND e.competitor_id = ? AND e.partner_id IS ? LIMIT 1""",
+                    (event_id, competitor_id, partner_id)).fetchone()
+                entry_no = prior["entry_no"] if prior else None
+            else:
+                entry_no = None
+            if entry_no is None:
+                entry_no = _free_entry_no(conn, round_id, competitor_id)
             conn.execute(
-                "INSERT INTO entries (round_id, competitor_id, draw_order, draw_number, draw_animal, status) "
-                "VALUES (?, ?, ?, ?, ?, 'pending')",
-                (round_id, competitor_id, next_draw_order, e["draw_number"], draw_animal),
+                "INSERT INTO entries (round_id, competitor_id, draw_order, draw_number, draw_animal, status, "
+                "entry_no, partner_id) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+                (round_id, competitor_id, next_draw_order, e["draw_number"], draw_animal, entry_no,
+                 partner_id if event_is_team else None),
             )
             next_draw_order += 1
-            existing_competitor_ids.add(competitor_id)
             entries_created += 1
 
     conn.commit()
@@ -3307,6 +3506,338 @@ def import_finalize():
 
     flash(f"Imported {entries_created} draw entries ({competitors_created} new competitors added).")
     return redirect(url_for("index"))
+
+
+# ---------- Money: paytables and each event's payouts ----------
+# See money.py for how money is worked out and Phase1_Money_Design.md for
+# the decisions behind it. A paytable is a named, reusable list of places
+# (fixed dollars, or percentages of a purse); each event then picks a
+# paytable per round number (so a short go can pay differently) and one
+# for the average.
+
+MAX_PAY_PLACES = 20
+
+
+def _round_labels(conn, event_id):
+    """[(round_number, "Round 1", "Perf #1, Slack #7")] for an event --
+    the performances sharing each round number, for clear labels."""
+    groups = {}
+    for r in conn.execute(
+        "SELECT round_number, name FROM rounds WHERE event_id = ? ORDER BY round_number, id", (event_id,)
+    ):
+        groups.setdefault(r["round_number"], []).append(r["name"])
+    return [(n, f"Round {n}", ", ".join(names)) for n, names in sorted(groups.items())]
+
+
+def _payout_label(round_number):
+    return "Average" if round_number == money.AVERAGE else f"Round {round_number}"
+
+
+def _paytable_summary(table, purse=None):
+    """'4 places: $1,200 · $900 · $600 · $300' (fixed), or with a purse,
+    the dollars; without one, the percentages."""
+    if not table or not table["values"]:
+        return ""
+    n = len(table["values"])
+    if table["kind"] == "percent" and not purse:
+        parts = [f"{v:g}%" for v in table["values"]]
+    else:
+        parts = [money.format_money(a) for a in money.amounts(table, purse)]
+    return f"{n} place{'s' if n != 1 else ''}: " + " · ".join(parts)
+
+
+def _all_paytables(conn):
+    usage = money.paytable_usage(conn)
+    out = []
+    for r in conn.execute("SELECT id FROM paytables ORDER BY name COLLATE NOCASE"):
+        t = money.paytable(conn, r["id"])
+        total = sum(t["values"])
+        uses = usage.get(t["id"], [])
+        by_event = {}
+        for event_id, event_name, rn in uses:
+            by_event.setdefault((event_id, event_name), []).append(_payout_label(rn))
+        t.update({
+            "summary": _paytable_summary(t),
+            "total": total,
+            "total_label": (f"{total:g}%" if t["kind"] == "percent" else money.format_money(total)),
+            "percent_ok": t["kind"] != "percent" or abs(total - 100) < 0.001,
+            "used_by": [{"event_id": e[0], "event_name": e[1], "where": ", ".join(w)} for e, w in by_event.items()],
+        })
+        out.append(t)
+    return out
+
+
+@app.route("/paytables")
+def paytables_page():
+    conn = get_conn()
+    tables = _all_paytables(conn)
+    edit_id = request.args.get("edit", type=int)
+    editing = next((t for t in tables if t["id"] == edit_id), None)
+    conn.close()
+    return render_template(
+        "paytables.html", tables=tables, editing=editing,
+        creating=request.args.get("new") == "1", max_places=MAX_PAY_PLACES,
+    )
+
+
+@app.route("/paytables/add_standard", methods=["POST"])
+def add_standard_paytables():
+    """Adds the CPRA rulebook's standard % splits (see money.STANDARD_PAYTABLES)."""
+    conn = get_conn()
+    added = money.add_standard_paytables(conn)
+    conn.close()
+    if added:
+        flash(f"Added {added} standard CPRA paytable{'s' if added != 1 else ''}. Each one is a % of the purse you "
+              "enter on the event's Money page.", "success")
+    else:
+        flash("The standard CPRA paytables are already here.", "success")
+    return redirect(url_for("paytables_page"))
+
+
+@app.route("/paytables/save", methods=["POST"])
+def save_paytable():
+    pid = request.form.get("id", type=int)
+    name = request.form.get("name", "").strip()
+    kind = request.form.get("kind", "fixed")
+    if kind not in ("fixed", "percent"):
+        kind = "fixed"
+    values = []
+    for i in range(1, MAX_PAY_PLACES + 1):
+        raw = request.form.get(f"place_{i}", "").strip().replace("$", "").replace(",", "").replace("%", "")
+        if raw == "":
+            values.append(None)
+            continue
+        try:
+            values.append(float(raw))
+        except ValueError:
+            flash(f"Place {i}: \"{request.form.get(f'place_{i}')}\" isn't a number.")
+            return redirect(url_for("paytables_page", edit=pid) if pid else url_for("paytables_page", new=1))
+    while values and values[-1] is None:
+        values.pop()
+    values = [v or 0.0 for v in values]
+    back = url_for("paytables_page", edit=pid) if pid else url_for("paytables_page", new=1)
+    if not name:
+        flash("Give the paytable a name, e.g. \"Bareback Round\" or \"Short Go 40/30/20/10\".")
+        return redirect(back)
+    if not values or not any(v > 0 for v in values):
+        flash("Enter at least one paying place.")
+        return redirect(back)
+    conn = get_conn()
+    clash = conn.execute(
+        "SELECT id FROM paytables WHERE name = ? COLLATE NOCASE AND id != ?", (name, pid or 0)
+    ).fetchone()
+    if clash:
+        conn.close()
+        flash(f"There's already a paytable called \"{name}\". Pick a different name so they're easy to tell apart.")
+        return redirect(back)
+    if pid:
+        conn.execute("UPDATE paytables SET name = ?, kind = ? WHERE id = ?", (name, kind, pid))
+        conn.execute("DELETE FROM paytable_places WHERE paytable_id = ?", (pid,))
+    else:
+        pid = conn.execute("INSERT INTO paytables (name, kind) VALUES (?, ?)", (name, kind)).lastrowid
+    for i, v in enumerate(values, start=1):
+        conn.execute("INSERT INTO paytable_places (paytable_id, place, value) VALUES (?, ?, ?)", (pid, i, v))
+    conn.commit()
+    conn.close()
+    xml_export.export_all()
+    flash(f"Saved paytable \"{name}\".", "success")
+    return redirect(url_for("paytables_page"))
+
+
+@app.route("/paytables/<int:pid>/duplicate", methods=["POST"])
+def duplicate_paytable(pid):
+    conn = get_conn()
+    t = money.paytable(conn, pid)
+    if not t:
+        conn.close()
+        return redirect(url_for("paytables_page"))
+    base = f"{t['name']} (copy)"
+    name, n = base, 2
+    while conn.execute("SELECT 1 FROM paytables WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
+        name, n = f"{t['name']} (copy {n})", n + 1
+    new_id = conn.execute("INSERT INTO paytables (name, kind) VALUES (?, ?)", (name, t["kind"])).lastrowid
+    for i, v in enumerate(t["values"], start=1):
+        conn.execute("INSERT INTO paytable_places VALUES (?, ?, ?)", (new_id, i, v))
+    conn.commit()
+    conn.close()
+    flash(f"Made a copy called \"{name}\" -- rename it and adjust the places.", "success")
+    return redirect(url_for("paytables_page", edit=new_id))
+
+
+@app.route("/paytables/<int:pid>/delete", methods=["POST"])
+def delete_paytable(pid):
+    conn = get_conn()
+    t = money.paytable(conn, pid)
+    uses = money.paytable_usage(conn).get(pid, [])
+    if t and uses:
+        where = "; ".join(f"{e_name} {_payout_label(rn)}" for _, e_name, rn in uses)
+        conn.close()
+        flash(f"\"{t['name']}\" is still used by {where}. Choose a different paytable there first, then delete it.")
+        return redirect(url_for("paytables_page"))
+    conn.execute("DELETE FROM paytable_places WHERE paytable_id = ?", (pid,))
+    conn.execute("DELETE FROM paytables WHERE id = ?", (pid,))
+    conn.commit()
+    conn.close()
+    if t:
+        flash(f"Deleted paytable \"{t['name']}\".", "success")
+    return redirect(url_for("paytables_page"))
+
+
+@app.template_filter("purse_value")
+def _purse_value(v):
+    """A purse for an input box: 12000, 4857.14 (never 1.2e+06)."""
+    if v is None or v == "":
+        return ""
+    text = f"{float(v):.2f}"
+    return text[:-3] if text.endswith(".00") else text
+
+
+def _parse_money(raw):
+    raw = (raw or "").strip().replace("$", "").replace(",", "")
+    if raw == "":
+        return None
+    return float(raw)
+
+
+@app.route("/events/<int:eid>/money", methods=["GET", "POST"])
+def event_money_page(eid):
+    conn = get_conn()
+    event = conn.execute("SELECT * FROM events WHERE id = ?", (eid,)).fetchone()
+    if not event:
+        conn.close()
+        return redirect(url_for("events"))
+    labels = _round_labels(conn, eid)
+    numbers = [n for n, _, _ in labels]
+
+    if request.method == "POST" and request.form.get("action") == "payouts":
+        try:
+            for n in numbers + [money.AVERAGE]:
+                pid = request.form.get(f"paytable_{n}", type=int)
+                purse = _parse_money(request.form.get(f"purse_{n}"))
+                conn.execute("DELETE FROM event_payouts WHERE event_id = ? AND round_number = ?", (eid, n))
+                if pid:
+                    conn.execute(
+                        "INSERT INTO event_payouts (event_id, round_number, paytable_id, purse) VALUES (?, ?, ?, ?)",
+                        (eid, n, pid, purse),
+                    )
+            winning = _parse_money(request.form.get("winning_purse"))
+        except ValueError:
+            conn.rollback()
+            conn.close()
+            flash("A purse has to be a dollar amount, e.g. 4000 or $4,000.")
+            return redirect(url_for("event_money_page", eid=eid))
+        conn.execute("UPDATE events SET purse_split = ?, winning_purse = ? WHERE id = ?",
+                     (1 if request.form.get("purse_split") else 0, winning, eid))
+        pays = request.form.get("average_pays", "")
+        if pays == "live":
+            conn.execute("UPDATE events SET average_pays_live = 1, average_pays_after = NULL WHERE id = ?", (eid,))
+        elif pays.startswith("after_") and pays[6:].isdigit():
+            conn.execute("UPDATE events SET average_pays_live = 0, average_pays_after = ? WHERE id = ?",
+                         (int(pays[6:]), eid))
+        else:
+            conn.execute("UPDATE events SET average_pays_live = 0, average_pays_after = NULL WHERE id = ?", (eid,))
+        conn.execute("UPDATE events SET all_around = ? WHERE id = ?", (1 if request.form.get("all_around") else 0, eid))
+        sg = request.form.get("short_go_round", type=int)
+        conn.execute("UPDATE events SET short_go_round = ?, short_go_moves = ? WHERE id = ?",
+                     (sg if sg in numbers else None, 1 if request.form.get("short_go_moves") else 0, eid))
+        conn.commit()
+        conn.close()
+        xml_export.export_all()
+        flash("Saved what this event pays.", "success")
+        return redirect(url_for("event_money_page", eid=eid))
+
+    if request.method == "POST" and request.form.get("action") == "starting":
+        try:
+            for key, raw in request.form.items():
+                if not key.startswith("start_"):
+                    continue
+                cid = int(key[6:])
+                amount = _parse_money(raw)
+                conn.execute("DELETE FROM starting_earnings WHERE event_id = ? AND competitor_id = ?", (eid, cid))
+                if amount:
+                    conn.execute(
+                        "INSERT INTO starting_earnings (event_id, competitor_id, amount) VALUES (?, ?, ?)",
+                        (eid, cid, amount),
+                    )
+        except ValueError:
+            conn.rollback()
+            conn.close()
+            flash("Starting earnings have to be dollar amounts, e.g. 12500 or $12,500.")
+            return redirect(url_for("event_money_page", eid=eid) + "#starting")
+        conn.commit()
+        conn.close()
+        xml_export.export_all()
+        flash("Saved starting earnings.", "success")
+        return redirect(url_for("event_money_page", eid=eid) + "#starting")
+
+    tables = _all_paytables(conn)
+    tables_by_id = {t["id"]: t for t in tables}
+    assigned = {r["round_number"]: r for r in conn.execute(
+        "SELECT round_number, paytable_id, purse FROM event_payouts WHERE event_id = ?", (eid,))}
+    rows = []
+    for n, label, perfs in labels:
+        st = money.round_status(conn, eid, n)
+        a = assigned.get(n)
+        rows.append({
+            "number": n, "label": label, "perfs": perfs,
+            "paytable_id": a["paytable_id"] if a else None,
+            "purse": a["purse"] if a and a["purse"] is not None else "",
+            "status": st,
+        })
+    a = assigned.get(money.AVERAGE)
+    counts_all_around = money.counts_for_all_around(event)
+    counts_all_around_guess = event["all_around"] is None
+    plan = money.average_plan(conn, event)
+    average = {
+        "paytable_id": a["paytable_id"] if a else None,
+        "purse": a["purse"] if a and a["purse"] is not None else "",
+        "live": bool(event["average_pays_live"]),
+        "after": event["average_pays_after"],
+        "plan": plan,
+        # Which "Average pays" option is selected: "live", "after_N", or
+        # "" for after the last round (also the fallback if a chosen
+        # round no longer exists).
+        "choice": ("live" if event["average_pays_live"]
+                   else f"after_{event['average_pays_after']}"
+                   if event["average_pays_after"] in numbers[:-1] else ""),
+    }
+    m = money.event_money(conn, event)
+    short_go = money.short_go_transfer(conn, event)
+    split = money.purse_plan(conn, event)
+    # Purses that come from the split (only % paytables use them).
+    split_purses = {n: p for n, p in split["purses"].items()
+                    if (assigned.get(n) and tables_by_id.get(assigned[n]["paytable_id"], {}).get("kind") == "percent")}
+    all_events = conn.execute("SELECT id, name FROM events ORDER BY position, created_at").fetchall()
+    conn.close()
+    return render_template(
+        "event_money.html", event=event, all_events=all_events, rows=rows, average=average,
+        tables=tables, tables_json={t["id"]: {"name": t["name"], "kind": t["kind"], "values": t["values"]} for t in tables},
+        people=m["people"], round_numbers=m["round_numbers"], money_on=money.enabled(),
+        format_money=money.format_money, last_round=numbers[-1] if numbers else None,
+        counts_all_around=counts_all_around, counts_all_around_guess=counts_all_around_guess,
+        short_go=short_go, short_go_round=event["short_go_round"], short_go_moves=bool(event["short_go_moves"]),
+        split=split, split_purses=split_purses, purse_split=bool(event["purse_split"]),
+        winning_purse=event["winning_purse"],
+        label_for={n: label for n, label, _ in labels},
+    )
+
+
+@app.route("/all-around")
+def all_around_page():
+    """The rodeo all-around (CPRA III.A.20): most money won at this rodeo by
+    someone who competed in two or more counting events. See money.all_around."""
+    conn = get_conn()
+    aa = money.all_around(conn) if money.enabled() else {"events": [], "rows": []}
+    all_events = conn.execute("SELECT * FROM events ORDER BY id").fetchall()
+    conn.close()
+    counting = [e for e in all_events if money.counts_for_all_around(e)]
+    not_counting = [e for e in all_events if not money.counts_for_all_around(e)]
+    for r in aa["rows"]:
+        r["by_event_map"] = {eid: amt for eid, _, amt in r["by_event"]}
+    return render_template(
+        "all_around.html", rows=aa["rows"], counting=counting, not_counting=not_counting,
+        money_on=money.enabled(), format_money=money.format_money, min_events=money.ALL_AROUND_MIN_EVENTS,
+    )
 
 
 # ---------- Settings ----------
@@ -3325,6 +3856,8 @@ def settings():
             set_setting(f"judge_name_{seat}", request.form.get(f"judge_name_{seat}", "").strip())
 
         set_setting("enable_video_review", "1" if request.form.get("enable_video_review") else "")
+        set_setting("money_enabled", "1" if request.form.get("money_enabled") else "")
+        set_setting("money_split_unclaimed", "1" if request.form.get("money_split_unclaimed") else "0")
 
         color_preset = request.form.get("color_preset", "").strip()
         if color_preset in THEME_PRESETS:
@@ -3712,6 +4245,7 @@ def _judge_qr_svg():
 
 if __name__ == "__main__":
     init_db()
+    updater.ensure_scripts_executable()  # Mac/Linux: keep ./run.sh runnable
     xml_export.export_all()
     threading.Timer(1.0, open_browser).start()
 

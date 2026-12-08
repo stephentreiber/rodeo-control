@@ -70,6 +70,22 @@
   </div>
 
   <div class="settings-section">
+    <h2>Money</h2>
+    <label><input type="checkbox" name="money_enabled" value="1" {{ 'checked' if money_enabled }}
+           style="width:auto; margin-right:6px;"> Show money won</label>
+    <p class="settings-hint">Turns on round money, average money and total money won: the Money column and Money
+    board on the leaderboards, money on the Announcer Screen and Who's Up, the scoring report's money columns, and
+    the money XML files. Set up <a href="{{ url_for('paytables_page') }}">paytables</a> first, then pick what each
+    round pays on each event's Money page. When off, the money XML files still exist with every field blank.</p>
+    <label><input type="checkbox" name="money_split_unclaimed" value="1" {{ 'checked' if money_split_unclaimed }}
+           style="width:auto; margin-right:6px;"> Split unclaimed places among those who placed</label>
+    <p class="settings-hint">When fewer contestants place than a paytable pays, the leftover money is divided evenly
+    among those who did (two placed: 60% to first, 40% to second; one placed: all of it), as in the CPRA rulebook.
+    Turn off to leave unclaimed places unpaid. The average never pays anyone who turned out (No Show) in a round
+    it covers.</p>
+  </div>
+
+  <div class="settings-section">
     <h2>Appearance</h2>
 
     <label>Theme Color

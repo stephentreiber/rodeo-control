@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS entries (
     pending_score REAL,
     status TEXT NOT NULL DEFAULT 'pending',
     re_ride_taken INTEGER NOT NULL DEFAULT 0,
+    entry_no INTEGER NOT NULL DEFAULT 1,
+    partner_id INTEGER,
     updated_at TEXT DEFAULT (datetime('now')),
     FOREIGN KEY(round_id) REFERENCES rounds(id),
     FOREIGN KEY(competitor_id) REFERENCES competitors(id)
@@ -86,6 +88,43 @@ CREATE TABLE IF NOT EXISTS fifty_fifty (
     updated_at TEXT DEFAULT (datetime('now'))
 );
 
+-- Money won (see money.py). A paytable is a named, reusable list of
+-- places: fixed dollar amounts, or percentages of a purse that's entered
+-- wherever the paytable is used.
+CREATE TABLE IF NOT EXISTS paytables (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'fixed',   -- 'fixed' ($ per place) or 'percent' (% of purse)
+    created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS paytable_places (
+    paytable_id INTEGER NOT NULL,
+    place INTEGER NOT NULL,
+    value REAL NOT NULL,
+    PRIMARY KEY (paytable_id, place),
+    FOREIGN KEY(paytable_id) REFERENCES paytables(id)
+);
+-- What each event pays: one row per round number, plus round_number 0
+-- for the average. purse is only used by percent paytables.
+CREATE TABLE IF NOT EXISTS event_payouts (
+    event_id INTEGER NOT NULL,
+    round_number INTEGER NOT NULL,
+    paytable_id INTEGER NOT NULL,
+    purse REAL,
+    PRIMARY KEY (event_id, round_number),
+    FOREIGN KEY(event_id) REFERENCES events(id),
+    FOREIGN KEY(paytable_id) REFERENCES paytables(id)
+);
+-- Earnings a contestant brings into this event (e.g. season earnings at
+-- a finals), added on top of round and average money.
+CREATE TABLE IF NOT EXISTS starting_earnings (
+    event_id INTEGER NOT NULL,
+    competitor_id INTEGER NOT NULL,
+    amount REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (event_id, competitor_id),
+    FOREIGN KEY(event_id) REFERENCES events(id),
+    FOREIGN KEY(competitor_id) REFERENCES competitors(id)
+);
 CREATE TABLE IF NOT EXISTS judge_scores (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     entry_id INTEGER NOT NULL,
@@ -128,6 +167,11 @@ DEFAULT_SETTINGS = {
     # colors (danger red, success green, warning/penalty gold) so a
     # theme choice can never be mistaken for one of those.
     "color_preset": "blue",
+    # Money won (paytables, round/average money, money leaderboards).
+    # Off by default: with it off, no money shows anywhere and the money
+    # XML files are written with every tag present but blank.
+    "money_enabled": "",
+    "money_split_unclaimed": "1",
 }
 
 
@@ -257,6 +301,57 @@ def init_db():
         # who ropes team and also runs tie-down), so it's not a safe signal
         # for "is this event itself a team event."
         conn.execute("UPDATE events SET is_team = 1 WHERE UPPER(name) LIKE '%TEAM ROPING%'")
+
+    # Double entries and per-entry team partners (see results.py):
+    #   entry_no   -- which of a contestant's entries in the event this is
+    #                 (1, 2), for events that allow entering twice. Their
+    #                 "(2)" stays "(2)" through every round.
+    #   partner_id -- the heeler (partner) on THIS entry, so one header can
+    #                 rope with two heelers, or the reverse. NULL falls back
+    #                 to the competitor's own partner link.
+    entry_cols3 = [r["name"] for r in conn.execute("PRAGMA table_info(entries)")]
+    if "entry_no" not in entry_cols3:
+        conn.execute("ALTER TABLE entries ADD COLUMN entry_no INTEGER NOT NULL DEFAULT 1")
+    if "partner_id" not in entry_cols3:
+        conn.execute("ALTER TABLE entries ADD COLUMN partner_id INTEGER")
+        # Existing team entries take their header's current partner.
+        conn.execute(
+            """UPDATE entries SET partner_id =
+                   (SELECT c.partner_id FROM competitors c WHERE c.id = entries.competitor_id)
+               WHERE round_id IN (SELECT r.id FROM rounds r JOIN events ev ON ev.id = r.event_id
+                                  WHERE ev.is_team = 1)"""
+        )
+
+    # Rodeo all-around (see money.all_around): NULL = guess from the event
+    # name, 1 = counts, 0 = doesn't.
+    ev_cols_aa = [r["name"] for r in conn.execute("PRAGMA table_info(events)")]
+    if "all_around" not in ev_cols_aa:
+        conn.execute("ALTER TABLE events ADD COLUMN all_around INTEGER")
+    # Short-go rule (see money.short_go_transfer): the round number that is
+    # this event's short go, or NULL = rule off.
+    if "short_go_round" not in ev_cols_aa:
+        conn.execute("ALTER TABLE events ADD COLUMN short_go_round INTEGER")
+    # short_go_round now just says which round is the short go;
+    # short_go_moves switches on moving unearned average places to it.
+    # Events that had the rule on keep it on.
+    if "short_go_moves" not in ev_cols_aa:
+        conn.execute("ALTER TABLE events ADD COLUMN short_go_moves INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE events SET short_go_moves = 1 WHERE short_go_round IS NOT NULL")
+    # Purse split (see money.purse_plan): one winning purse for the event,
+    # divided between the go-rounds and the average by CPRA rule IV.I.
+    if "purse_split" not in ev_cols_aa:
+        conn.execute("ALTER TABLE events ADD COLUMN purse_split INTEGER NOT NULL DEFAULT 0")
+    if "winning_purse" not in ev_cols_aa:
+        conn.execute("ALTER TABLE events ADD COLUMN winning_purse REAL")
+
+    # When average money pays (see money.py): NULL = after the event's last
+    # round; a number = after that round; average_pays_live = 1 means it
+    # pays live, updating as scores come in.
+    event_cols3 = [r["name"] for r in conn.execute("PRAGMA table_info(events)")]
+    if "average_pays_after" not in event_cols3:
+        conn.execute("ALTER TABLE events ADD COLUMN average_pays_after INTEGER")
+    if "average_pays_live" not in event_cols3:
+        conn.execute("ALTER TABLE events ADD COLUMN average_pays_live INTEGER NOT NULL DEFAULT 0")
 
     # Lightweight migration for databases created before event ordering existed.
     event_cols = [r["name"] for r in conn.execute("PRAGMA table_info(events)")]

@@ -72,13 +72,16 @@ function renderBoard(container, rows, emptyText, rowBuilder) {
   container.appendChild(ol);
 }
 
-function boardRow(rank, name, hometownOrSub, display, subClass) {
+function boardRow(rank, name, hometownOrSub, display, subClass, moneyText) {
   const li = el('li');
   li.appendChild(el('span', 'announcer-rank', rank));
   const nameSpan = el('span', 'announcer-board-name');
   nameSpan.appendChild(el('span', 'announcer-board-name-text', name));
   if (hometownOrSub) nameSpan.appendChild(el('span', subClass || 'announcer-board-hometown', hometownOrSub));
   li.appendChild(nameSpan);
+  // Money won on this board (round money once the round is complete,
+  // average money once it pays) -- only when money is turned on.
+  if (moneyText) li.appendChild(el('span', 'announcer-board-money', moneyText));
   li.appendChild(el('span', 'announcer-board-score', display));
   return li;
 }
@@ -154,6 +157,8 @@ function renderCurrent(data) {
   // doesn't apply, Agg Rank shows as usual.
   renderStat(stats, 'To Lead', extra.to_lead);
   if (!extra.to_lead) renderStat(stats, 'Agg Rank', extra.aggregate_rank, 'rank');
+  // Total money won in this event so far (only when money is turned on).
+  renderStat(stats, 'Won', extra.total_money, 'money');
   container.appendChild(stats);
 }
 
@@ -217,10 +222,10 @@ function renderAll(data) {
   renderJudges(data);
   renderBoard(document.getElementById('round-board'), data.round_board,
     'No scores yet for the live round.',
-    (r, i) => boardRow(r.rank || (i + 1), r.name, r.hometown, r.display));
+    (r, i) => boardRow(r.rank || (i + 1), r.name, r.hometown, r.display, null, r.money));
   renderBoard(document.getElementById('agg-board'), data.agg_board,
     'No scores yet for this event.',
-    (r, i) => boardRow(r.rank || (i + 1), r.name, r.hometown, r.display));
+    (r, i) => boardRow(r.rank || (i + 1), r.name, r.hometown, r.display, null, r.money));
   renderBoard(document.getElementById('stock-board'), data.stock_top,
     'No fully-judged stock scores yet for the live event.',
     (s, i) => boardRow(i + 1, s.stock_name, s.rider_name + ' — ' + s.round_name, s.display, 'announcer-stock-sub'));

@@ -175,15 +175,18 @@ and drop it in over the old folder instead.
 ## 3. The exported XML files
 
 Every time you save a score, change Who's Up, or change which leaderboard is
-"live," three files are rewritten in your export folder (default:
+"live," these files are rewritten in your export folder (default:
 `exports/` inside this app folder, changeable in **Settings**):
 
 - `whos_up.xml` — the current competitor's fields, for your lower third
 - `round_leaderboard.xml` — ranked standings for the currently selected round
 - `aggregate_leaderboard.xml` — ranked standings summed across the rounds
   you selected
+- `round_money_leaderboard.xml`, `average_money_leaderboard.xml` and
+  `money_leaderboard.xml` — money won (see **Money won** below)
+- `fifty_fifty.xml` — the 50/50 total and winning number
 
-All three are plain, flat XML with predictable, repeated field names —
+All of them are plain, flat XML with predictable, repeated field names —
 no proprietary schema, so both vMix and Ross XPression can bind to them
 directly.
 
@@ -243,6 +246,8 @@ same lower third. Both are blank for solo events.
   <all_names>Jane Doe/John Smith&#13;Bill Jones/Sam Lee</all_names>
   <all_lastnames>Doe/Smith&#13;Jones/Lee</all_lastnames>
   <all_scores>17.42&#13;18.05</all_scores>
+  <all_money>$1,600&#13;$1,000</all_money>
+  <all_total_money>$5,200&#13;$2,700</all_total_money>
   <entry>
     <rank>1</rank>
     <name>Jane Doe</name>
@@ -252,6 +257,8 @@ same lower third. Both are blank for solo events.
     <score>17.42</score>
     <team_full_names>Jane Doe/John Smith</team_full_names>
     <team_last_names>Doe/Smith</team_last_names>
+    <money>$1,600</money>
+    <total_money>$5,200</total_money>
   </entry>
 </leaderboard>
 ```
@@ -263,6 +270,8 @@ same lower third. Both are blank for solo events.
   <all_names>Jane Doe/John Smith&#13;Bill Jones/Sam Lee</all_names>
   <all_lastnames>Doe/Smith&#13;Jones/Lee</all_lastnames>
   <all_scores>17.42/1&#13;18.05/1</all_scores>
+  <all_money>$2,400&#13;$1,500</all_money>
+  <all_total_money>$5,200&#13;$2,700</all_total_money>
   <entry>
     <rank>1</rank>
     <name>Jane Doe</name>
@@ -272,6 +281,8 @@ same lower third. Both are blank for solo events.
     <head>1</head>
     <team_full_names>Jane Doe/John Smith</team_full_names>
     <team_last_names>Doe/Smith</team_last_names>
+    <money>$2,400</money>
+    <total_money>$5,200</total_money>
   </entry>
 </aggregate_leaderboard>
 ```
@@ -347,6 +358,158 @@ rows as there are scores. This matters for broadcast graphics data
 bindings, which generally expect a stable, predictable document shape — a
 field that's sometimes missing outright is far more likely to show a data
 error or freeze on a stale value than a field that's simply empty.
+
+### Double entries and team partners
+
+Some events (usually roughstock) let a contestant enter twice. Each entry
+places and gets paid on its own: a contestant's entry 1 and entry 2 are two
+separate rows on the round and average leaderboards, each with its own rank
+and its own round and average money. **Total money won** is still per
+person: both entries' money (plus any starting earnings) add up to one
+total, which shows on both of their rows and as a single row on the Money
+Won board and in `money_leaderboard.xml`.
+
+- On the leaderboards (the app's Leaderboards page, the Announcer Screen and
+  the round, aggregate and money leaderboard XML) a double-entered
+  contestant reads `BOONE ROURKE (1)` / `BOONE ROURKE (2)`, including the
+  last-name fields (`ROURKE (2)`). Who's Up and `whos_up.xml` (lower thirds)
+  never show the number.
+- A draw import that lists someone twice in a round creates both entries,
+  numbered in draw order. The number sticks with the entry through every
+  round, so their (2) in Round 1 is their (2) in the short go. If a later
+  draw lists them the other way round, switch it with the **Entry** box
+  under their name on the draw sheet.
+- To add a second entry by hand, pick them under **Add to Draw** ("Already
+  in this round: add another entry"), or type their name into a late entry.
+  A re-ride reserve row typed in as a rider who has a re-ride waiting stays
+  that same entry.
+- **Copy from another round** copies each entry as itself (entry number and
+  team partner included).
+
+**Team roping:** the heeler belongs to each team entry, so one header can
+rope with two different heelers (or the reverse). Each team places and gets
+paid as its own pair; each roper's total money won adds up every team they
+were on. Header and heeler earnings stay separate from their other events.
+
+### Money won
+
+Turn on **Show money won** in **Settings**, make your payouts under
+**Manage → Paytables**, then pick what each round and the average pays on
+each event's **Money** page (linked from the event's draw page). A
+paytable is either fixed dollars per place or percentages of a purse; the
+purse is entered on the event, one per round. Each round number can use its
+own paytable, so a short go can pay differently. Tied contestants pool the
+places they cover and split them evenly. Team roping pays per man (header
+and heeler each get the listed amount). **Round money only appears once
+everyone in that round has competed** — including any re-rides granted —
+and the average pays either after a round you choose (counting the rounds up
+to it) or live. Starting earnings (e.g. season money at a finals) can be
+entered per contestant on the event's Money page and are included in their
+total money won.
+
+**Money is in the regular leaderboard files**, so a graphic only needs to
+be tagged to one file and the money can never be out of step with the
+standings — it's worked out in the same pass as the placings:
+
+- `round_leaderboard.xml` — `money` is this round's money (once the round
+  is complete); `total_money` is everything that contestant has won in the
+  event so far, including starting earnings.
+- `aggregate_leaderboard.xml` — `money` is average money (once the average
+  pays); `total_money` is the same total money won.
+
+Both files have `money` and `total_money` on each `<entry>`, `all_money` and
+`all_total_money` (line-break fields, lined up with `all_names`), and
+`money_N` / `total_money_N` (same slots as `rank_N`). For team roping the
+money is per man; if the header's and heeler's totals differ (e.g.
+different starting earnings), `total_money` shows both as
+`$5,200/$4,700`, the same way names show as Header/Heeler. Every money tag
+is always there, blank when money is off or nothing has paid.
+
+Separate money-only files are also written, for graphics that list just the
+money winners. All are for the live event, every tag always present (blank
+when money is off, the round isn't complete, or nothing has paid yet):
+
+- `round_money_leaderboard.xml` — the live round's money winners in
+  placing order, money as the score: `all_ranks`, `all_names`,
+  `all_lastnames`, `all_scores` (money), `rank_N` / `name_N` /
+  `lastname_N` / `score_N`, and per `<entry>`: `rank`, `name`, `hometown`,
+  `sponsor`, `score` (their round score), `money`, `team_full_names`,
+  `team_last_names`.
+- `average_money_leaderboard.xml` — the average's money winners in average
+  order, average money as the score; each `<entry>` adds `aggregate_score`,
+  `money` and `total_money` (total money won in the event).
+- `money_leaderboard.xml` — everyone who has won money, ranked by total money
+  won, one row per person (header and heeler separately for team roping);
+  each `<entry>` has `rank`, `name`, `hometown`, `starting_money`,
+  `round_money` (all rounds), `average_money` and `total_money`.
+- `whos_up.xml` also has `round_money` (this round, once it's complete) and
+  `total_money` (everything won in this event so far, including starting
+  earnings).
+
+Money is shown like `$1,200` (whole dollars) or `$333.33`.
+
+### Payout rules (CPRA)
+
+Money follows these rules from the CPRA rulebook:
+
+- **Unclaimed places:** if fewer contestants place than a paytable pays, the
+  leftover money is divided evenly among those who placed. If only two
+  placed, it goes 60% to first and 40% to second; if only one, they get it
+  all. Turn this off in Settings → Money to leave unclaimed places unpaid.
+- **Turnouts and the average:** a contestant who turned out (No Show) in any
+  round the average covers can't place in the average or win average money;
+  everyone else is placed among themselves for the money. A buck-off or no
+  time still counts as competing. The aggregate leaderboard's ranking itself
+  doesn't change.
+- **Short go (optional, per event):** on an event's Money page, choose
+  **Which round is the short go**. Tick **Move unearned average places to
+  the short go** to apply CPRA IV.I.k: if fewer contestants are drawn into
+  the short go than the average pays, the average's unearned places move to
+  the short go payoff (the average pays 10, 8 make the short go, so 9th and
+  10th money are added to the short go, shared out in proportion to its
+  paytable, and the average pays the top 8). The page shows what's moving
+  right now. It only applies when the short go has been drawn, both the
+  short go and the average have a paytable, and the average includes the
+  short go.
+- **One winning purse (optional, per event):** tick **Split one winning
+  purse** on the Money page and enter the winning purse from the secretary.
+  The short go's money (what its own paytable pays) comes off the top, team
+  roping is halved (money here is per man), and the rest divides between
+  the go-rounds and the average by CPRA IV.I:
+
+  | Go-rounds | No short go | With a short go |
+  |---|---|---|
+  | 1 | all to the go-round (no average) | ÷ 2: go-round 1 part, average 1 |
+  | 2 | ÷ 7: each go-round 2, average 3 | ÷ 7: each go-round 2, average 3 |
+  | 3 | ÷ 9: each go-round 2, average 3 | ÷ 5: each go-round 1, average 2 |
+  | 4 | ÷ 6: each go-round 1, average 2 | ÷ 7: each go-round 1, average 3 |
+  | 5 or more | ÷ (rounds + 3): each go-round 1, average 3 | ÷ (rounds + 3): each go-round 1, average 3 |
+
+  Each go-round's and the average's share becomes the purse for its %
+  paytable (their purse boxes show "from the split"), so you still choose
+  how many places pay. A round with a fixed $ paytable keeps its own
+  amounts; the page warns about it.
+- **Standard splits:** Manage → Paytables → **+ Add standard CPRA splits**
+  adds the rulebook's percentage paytables (4 and 6 places; riding 8 and 10;
+  timed 8, 10 and 12, also used for breakaway; barrel racing 8, 10, 12 and
+  15). Pick the one that fits each round's purse on the event's Money page.
+
+### All-around
+
+Events → **All-Around** shows the rodeo all-around: the most money won at
+this rodeo (round and average money, not starting earnings; per man in team
+roping) by contestants who competed in two or more counting events. A
+No Show doesn't count as competing. CPRA counts saddle bronc, bareback, bull
+riding, tie-down roping, steer wrestling and team roping, so those are
+ticked automatically from the event name; tick or untick **Counts toward
+the all-around** on any event's Money page.
+
+`all_around_leaderboard.xml` (always written, blank when money is off or
+nobody qualifies): `all_ranks`, `all_names`, `all_lastnames`, `all_scores`
+(total money), `all_hometowns`, `all_events`, the numbered `rank_N`,
+`name_N`, `lastname_N`, `score_N`, `hometown_N`, `events_N`, and one
+`<entry>` per contestant with `rank`, `name`, `lastname`, `hometown`,
+`events` (e.g. `Tie-Down Roping / Team Roping`) and `total_money`.
 
 ## 4. Hooking up vMix
 
@@ -462,8 +625,8 @@ created next time you run it. Consider renaming/archiving the old
 
 ## 8. Status & roadmap
 
-This first version covers competitors, events, rounds, draws, scoring,
-Who's Up, round leaderboards, and aggregate leaderboards, all exporting to
+This version covers competitors, events, rounds, draws, scoring, Who's Up,
+round leaderboards, aggregate leaderboards and money won, all exporting to
 XML. Ideas for what could come next: tie-break rules, photo/headshot
 fields, exporting a full running order, or multi-rodeo history/archiving.
 Issues and pull requests are welcome.

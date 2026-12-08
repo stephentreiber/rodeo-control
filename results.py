@@ -21,6 +21,15 @@ Rules (see the handoff's domain rules):
     with a `tied` flag. Every screen and XML rank shows the tie-aware
     place ("T2" / "T2nd", see place_label / place_ordinal); `place` and
     `tied` will also drive money splits.
+  * Entry lines: what places and gets paid is an ENTRY LINE, not a person.
+    Usually that's one per person, but a contestant can enter an event
+    twice (common in roughstock) -- entry 1 and entry 2 place and get
+    paid separately, while money totals still add up per person (see
+    money.py). For team events a line is the header + heeler pair, so one
+    header roping with two heelers is two lines. Every row carries
+    `line` (its key), `entry_no`, `entry_label` ("(2)" when the person
+    has more than one entry in the event, else ""), and `partner_id`
+    (this entry's partner, falling back to the competitor's own link).
 """
 import scoring
 
@@ -54,6 +63,63 @@ def _assign_places(rows, same):
     return rows
 
 
+def _event_for_round_ids(conn, round_ids):
+    if not round_ids:
+        return None
+    return conn.execute(
+        "SELECT ev.* FROM rounds r JOIN events ev ON ev.id = r.event_id WHERE r.id = ?", (list(round_ids)[0],)
+    ).fetchone()
+
+
+def line_key(competitor_id, entry_no, partner_id, is_team):
+    """The key an entry places and gets paid under. Solo: person + entry
+    number. Team: the header + heeler pair."""
+    if is_team:
+        return f"{competitor_id}/{partner_id or 0}"
+    return f"{competitor_id}#{entry_no or 1}"
+
+
+def double_entered(conn, event_id):
+    """Competitor ids with more than one entry number in this event (solo
+    events only -- team pairs already read differently by partner)."""
+    ev = conn.execute("SELECT is_team FROM events WHERE id = ?", (event_id,)).fetchone()
+    if not ev or ev["is_team"]:
+        return set()
+    return {r[0] for r in conn.execute(
+        """SELECT e.competitor_id FROM entries e JOIN rounds r ON r.id = e.round_id
+           WHERE r.event_id = ? GROUP BY e.competitor_id HAVING COUNT(DISTINCT e.entry_no) > 1""",
+        (event_id,))}
+
+
+def entry_label(entry_no, doubled):
+    """ "(2)" for a double-entered contestant, else "". """
+    return f"({entry_no or 1})" if doubled else ""
+
+
+def with_label(name, label):
+    return f"{name} {label}" if label else name
+
+
+def entry_lines(conn, event_id):
+    """{entry_id: line} for every entry in an event."""
+    ev = conn.execute("SELECT is_team FROM events WHERE id = ?", (event_id,)).fetchone()
+    is_team = bool(ev and ev["is_team"])
+    return {r["id"]: line_key(r["competitor_id"], r["entry_no"], r["partner_id"], is_team) for r in conn.execute(
+        """SELECT e.id, e.competitor_id, e.entry_no, COALESCE(e.partner_id, c.partner_id) as partner_id
+           FROM entries e JOIN rounds r ON r.id = e.round_id JOIN competitors c ON c.id = e.competitor_id
+           WHERE r.event_id = ?""", (event_id,))}
+
+
+def entry_line(conn, entry_id):
+    """The line key for one entry, or None."""
+    row = conn.execute(
+        """SELECT e.competitor_id, e.entry_no, COALESCE(e.partner_id, c.partner_id) as partner_id, ev.is_team
+           FROM entries e JOIN competitors c ON c.id = e.competitor_id
+           JOIN rounds r ON r.id = e.round_id JOIN events ev ON ev.id = r.event_id WHERE e.id = ?""",
+        (entry_id,)).fetchone()
+    return line_key(row["competitor_id"], row["entry_no"], row["partner_id"], row["is_team"]) if row else None
+
+
 def _event_round_ids(conn, event_id, round_number=None):
     if round_number is None:
         q = conn.execute("SELECT id FROM rounds WHERE event_id = ?", (event_id,))
@@ -75,18 +141,20 @@ def round_results_for_ids(conn, round_ids, scoring_type):
     rows = conn.execute(
         f"""
         SELECT e.id as entry_id, e.competitor_id, e.round_id, e.score_value,
-               e.draw_number, COALESCE(e.draw_animal, '') as draw_animal,
+               e.draw_number, COALESCE(e.draw_animal, '') as draw_animal, e.entry_no,
                c.name, c.hometown, c.sponsor,
+               COALESCE(e.partner_id, c.partner_id) as partner_id,
                COALESCE(pc.name, c.partner) as partner,
                pc.hometown as partner_hometown
         FROM entries e
         JOIN competitors c ON e.competitor_id = c.id
-        LEFT JOIN competitors pc ON c.partner_id = pc.id
+        LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
         WHERE e.round_id IN ({placeholders}) AND e.status = 'scored'
         """,
         list(round_ids),
     ).fetchall()
     rows = [dict(r) for r in rows]
+    _add_line_fields(conn, round_ids, rows)
     rows.sort(key=lambda r: (_sort_key_score(r["score_value"], scoring_type), r["entry_id"]))
     return _assign_places(
         rows, lambda a, b: abs(a["score_value"] - b["score_value"]) < _EPSILON
@@ -100,29 +168,62 @@ def round_results(conn, event_id, round_number, scoring_type):
     return round_results_for_ids(conn, _event_round_ids(conn, event_id, round_number), scoring_type)
 
 
+def _add_line_fields(conn, round_ids, rows):
+    """Adds line / entry_label to result rows from one event."""
+    ev = _event_for_round_ids(conn, round_ids)
+    is_team = bool(ev and ev["is_team"])
+    doubled = double_entered(conn, ev["id"]) if ev else set()
+    for r in rows:
+        r["line"] = line_key(r["competitor_id"], r["entry_no"], r["partner_id"], is_team)
+        r["entry_label"] = entry_label(r["entry_no"], r["competitor_id"] in doubled)
+    return rows
+
+
 def aggregate_results_for_ids(conn, round_ids, scoring_type):
-    """Per-competitor totals across an explicit set of round ids, ranked by
-    head count first, then total. Each row has competitor details, total,
-    head, and position / place / tied."""
+    """Per-line totals across an explicit set of round ids (normally one
+    line per competitor -- see "Entry lines" above), ranked by head count
+    first, then total. Each row has competitor details, total, head,
+    line / entry_no / entry_label, and position / place / tied."""
     if not round_ids:
         return []
     placeholders = ",".join("?" * len(round_ids))
-    rows = conn.execute(
+    runs = conn.execute(
         f"""
-        SELECT c.id as competitor_id, c.name, c.hometown, c.sponsor,
+        SELECT e.id as entry_id, e.competitor_id, e.entry_no, e.score_value,
+               c.name, c.hometown, c.sponsor,
+               COALESCE(e.partner_id, c.partner_id) as partner_id,
                COALESCE(pc.name, c.partner) as partner,
-               pc.hometown as partner_hometown,
-               SUM(e.score_value) as total, COUNT(e.id) as head
+               pc.hometown as partner_hometown
         FROM entries e
         JOIN competitors c ON e.competitor_id = c.id
-        LEFT JOIN competitors pc ON c.partner_id = pc.id
+        LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
         WHERE e.round_id IN ({placeholders}) AND e.status = 'scored'
-        GROUP BY c.id
+        ORDER BY e.id
         """,
         list(round_ids),
     ).fetchall()
-    rows = [dict(r) for r in rows]
-    rows.sort(key=lambda r: (-r["head"], _sort_key_score(r["total"], scoring_type), r["competitor_id"]))
+    runs = _add_line_fields(conn, round_ids, [dict(r) for r in runs])
+    by_line = {}
+    for r in runs:
+        row = by_line.get(r["line"])
+        if row is None:
+            row = by_line[r["line"]] = {
+                k: r[k] for k in ("competitor_id", "entry_no", "entry_label", "line", "name", "hometown",
+                                  "sponsor", "partner_id", "partner", "partner_hometown")
+            }
+            row["total"], row["head"] = 0.0, 0
+        row["total"] += r["score_value"]
+        row["head"] += 1
+    rows = list(by_line.values())
+    rows.sort(key=lambda r: (-r["head"], _sort_key_score(r["total"], scoring_type), r["competitor_id"], r["line"]))
+    return _assign_places(
+        rows,
+        lambda a, b: a["head"] == b["head"] and abs(a["total"] - b["total"]) < _EPSILON,
+    )
+
+
+def reassign_aggregate_places(rows):
+    """Places a (filtered) list of aggregate rows again, same rules."""
     return _assign_places(
         rows,
         lambda a, b: a["head"] == b["head"] and abs(a["total"] - b["total"]) < _EPSILON,
@@ -134,9 +235,10 @@ def aggregate_results(conn, event_id, scoring_type):
     return aggregate_results_for_ids(conn, _event_round_ids(conn, event_id), scoring_type)
 
 
-def find(rows, competitor_id):
-    """The row for one competitor in round or aggregate results, or None."""
-    return next((r for r in rows if r["competitor_id"] == competitor_id), None)
+def find(rows, line):
+    """The row for one entry line (see line_key) in round or aggregate
+    results, or None."""
+    return next((r for r in rows if r["line"] == line), None)
 
 
 def leader(agg_rows):

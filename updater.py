@@ -39,6 +39,36 @@ PROTECTED_NAMES = {
 }
 
 
+def _restore_modes(zf, extract_dir):
+    """Applies each zip entry's unix mode (if it has one) to the
+    extracted file. No-op on Windows."""
+    if os.name == "nt":
+        return
+    for info in zf.infolist():
+        mode = (info.external_attr >> 16) & 0o777
+        if mode and not info.is_dir():
+            try:
+                os.chmod(os.path.join(extract_dir, info.filename), mode)
+            except OSError:
+                pass
+
+
+def ensure_scripts_executable():
+    """Makes sure run.sh and install.sh can be run on Mac/Linux (they can
+    lose the bit through a zip built on Windows or an older updater).
+    Called after an update and at startup; never raises."""
+    if os.name == "nt":
+        return
+    for script in ("run.sh", "install.sh"):
+        path = os.path.join(APP_ROOT, script)
+        try:
+            mode = os.stat(path).st_mode
+            if not mode & 0o100:
+                os.chmod(path, mode | 0o111)
+        except OSError:
+            pass
+
+
 def get_current_version():
     """Reads the locally installed VERSION file. Returns 'unknown' if
     it's missing rather than raising -- an install predating this
@@ -125,6 +155,10 @@ def apply_update(download_url):
         extract_dir = os.path.join(tmp_dir, "extracted")
         with zipfile.ZipFile(zip_path) as zf:
             zf.extractall(extract_dir)
+            # zipfile ignores file permissions, so put the executable bits
+            # (run.sh, install.sh) back from the zip; otherwise an update
+            # on Mac/Linux would leave ./run.sh unrunnable.
+            _restore_modes(zf, extract_dir)
 
         # Sanity check before touching the live install -- catches a
         # malformed/unexpected zip rather than half-overwriting things.
@@ -141,6 +175,7 @@ def apply_update(download_url):
                 shutil.copytree(src, dst, dirs_exist_ok=True)
             else:
                 shutil.copy2(src, dst)
+        ensure_scripts_executable()
 
         return {"success": True}
     except Exception as e:

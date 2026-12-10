@@ -1010,3 +1010,78 @@ a.button-link.tiny { padding: 2px 8px; font-size: 0.8em; font-weight: 500; }
 .split-breakdown p { margin: 4px 0; }
 .payout-purse[readonly] { opacity: 0.75; cursor: default; }
 .payout-purse-wrap { white-space: nowrap; }
+.import-ask-event { margin-bottom: 14px; }
+.import-ask-event input { margin: 4px 0 6px; }
+
+/* Draw sheet: "Add contestant" search box */
+.add-contestant { position: relative; max-width: 560px; }
+.add-contestant input { width: 100%; }
+.add-contestant-list { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; margin: 2px 0 0; padding: 4px 0;
+  list-style: none; max-height: 360px; overflow-y: auto; background: var(--panel, #161b26);
+  border: 1px solid var(--border, #2c3444); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+.add-contestant-item { padding: 6px 10px; cursor: pointer; }
+.add-contestant-item.is-active { background: rgba(77, 124, 254, .22); }
+.add-contestant-item.is-taken { opacity: .45; cursor: default; }
+.add-contestant-item.is-new .aci-name { color: #7fa2ff; }
+.aci-name { font-weight: 600; }
+.aci-note { margin-left: 8px; font-size: .8em; color: #f0b44c; }
+.aci-detail { font-size: .82em; color: #9aa3b5; margin-top: 1px; }
+tr.row-just-added td { background: rgba(77, 124, 254, .14); transition: background 1s; }
+.entry-choice { margin-top: 6px; padding: 6px 8px; border: 1px solid #f0b44c; border-radius: 6px; }
+.entry-choice-q { font-size: .85em; color: #f0b44c; margin-bottom: 4px; }
+.entry-choice button { display: block; margin: 3px 0; text-align: left; white-space: normal; }
+.entry-choice button.is-current { outline: 1px solid #f0b44c; }
+
+/* ---------- Library (Manage -> Library) ---------- */
+.library-section { margin-bottom: 2rem; }
+.library-bulk { margin: 0.5rem 0; }
+.library-actions { white-space: nowrap; }
+.library-actions form { display: inline-block; margin: 0 4px 2px 0; }
+.library-flag { font-size: 0.85em; color: var(--warn, #e0a030); margin-top: 2px; }
+.library-typo td:first-child { border-left: 3px solid var(--warn, #e0a030); }
+.library-new-value { font-weight: 600; }
+.library-old-value { opacity: 0.75; }
+.library-filter { width: 100%; max-width: 420px; margin: 0.75rem 0; }
+.library-people td { padding: 2px 4px; }
+.library-people td input { width: 100%; }
+.library-row { display: flex; gap: 4px; justify-content: flex-end; margin: 0; }
+.library-row-buttons { white-space: nowrap; width: 1%; }
+.library-tabs { margin: -0.25rem 0 1rem; }
+.library-incomplete { border-left: 3px solid var(--warn, #e0a030); padding: 6px 10px; background: rgba(224,160,48,0.08); }
+.library-season { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.library-season label { display: flex; gap: 8px; align-items: center; }
+.library-season input[type=date] { width: auto; }
+.library-stat-cards { display: flex; gap: 16px; flex-wrap: wrap; margin: 1rem 0; }
+.library-stat-card { flex: 1 1 240px; border: 1px solid rgba(128,128,160,0.35); border-radius: 10px; padding: 10px 16px; }
+.library-stat-card h3 { margin: 0 0 6px; }
+.library-stat-card p { margin: 4px 0; }
+.library-changed td { font-style: italic; }
+.library-updates input[type=text] { width: 100%; }
+
+/* ---------- Custom Fields (Manage -> Custom Fields) ---------- */
+.cf-builder { border: 1px solid rgba(128,128,160,0.35); border-radius: 10px; padding: 10px 14px; margin: 10px 0 16px; }
+.cf-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.cf-head strong { font-family: monospace; }
+.cf-palette { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.cf-palette .cf-add { padding: 3px 9px; font-size: 0.85em; border-radius: 999px; background: transparent;
+                      border: 1px dashed rgba(128,128,160,0.6); color: inherit; }
+.cf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-height: 38px; padding: 6px;
+          border-radius: 8px; background: rgba(128,128,160,0.08); }
+.cf-part { display: inline-flex; align-items: center; gap: 2px; }
+.cf-text { width: auto !important; min-width: 2ch; padding: 3px 4px !important; font-family: monospace; }
+.cf-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px;
+           background: var(--color-primary); color: #fff; cursor: grab; user-select: none; font-size: 0.9em; }
+.cf-chip.cf-over { outline: 2px dashed #fff; }
+.cf-chip button { padding: 0 6px; font-size: 0.85em; line-height: 1.6; border-radius: 999px; background: rgba(0,0,0,0.25);
+                  color: #fff; border: none; }
+.cf-chip .cf-aa.on { background: #fff; color: var(--color-primary); }
+.cf-raw-label { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 0.85em; }
+.cf-raw { font-family: monospace; flex: 1; }
+.cf-preview { margin-top: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-family: monospace; }
+.cf-preview-title { font-family: inherit; opacity: 0.7; font-size: 0.8em; margin-bottom: 2px; }
+.cf-line { white-space: pre; }
+.cf-event { margin-bottom: 12px; }
+.cf-event h3 { margin: 12px 0 4px; }
+.cf-own { display: block; margin: 4px 0; }
+.cf-preview-pick { display: inline-flex; align-items: center; gap: 8px; }
+.cf-preview-pick select { width: auto; }

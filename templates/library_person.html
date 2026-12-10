@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="{{ url_for('library_page') }}#people">← Library: contestants</a></p>
+<h1>{{ person.name }}</h1>
+<p class="settings-hint">{{ person.hometown }}{% if person.sponsor %} · {{ person.sponsor }}{% endif %}</p>
+
+<p class="library-incomplete">Only results recorded here count, so this is <strong>not a complete record</strong>
+(from {{ stats.rodeos.career }} rodeo{{ 's' if stats.rodeos.career != 1 }} on record).</p>
+
+<div class="library-stat-cards">
+  <div class="library-stat-card">
+    <h3>Earnings on record</h3>
+    <p><strong>{{ '$%.2f'|format(stats.earnings.career) }}</strong> career</p>
+    {% if stats.earnings.season is not none %}<p><strong>{{ '$%.2f'|format(stats.earnings.season) }}</strong> this season (since {{ season }})</p>
+    {% else %}<p class="settings-hint">Set the season start in Settings → Library for season numbers.</p>{% endif %}
+  </div>
+</div>
+
+{% macro block(b) -%}
+  {% if b is none %}<span class="settings-hint">—</span>
+  {% elif b.kind == 'ride' %}
+    {% if b.outs %}{{ b.outs }} out{{ 's' if b.outs != 1 }} · {{ b.rides }} ride{{ 's' if b.rides != 1 }} ·
+    <strong>{{ b.ride_pct }}%</strong> · {{ b.buckoffs }} BO{% if b.high_score is not none %}<br>
+    High {{ '%.2f'|format(b.high_score) }} · avg {{ '%.2f'|format(b.avg_score) }}{% endif %}
+    {% else %}<span class="settings-hint">none</span>{% endif %}
+  {% else %}
+    {% if b.runs %}{{ b.runs }} run{{ 's' if b.runs != 1 }} · {{ b.times }} time{{ 's' if b.times != 1 }} · {{ b.no_times }} NT{% if b.fastest is not none %}<br>
+    Fastest {{ '%.2f'|format(b.fastest) }} · avg {{ '%.2f'|format(b.avg_time) }}{% endif %}
+    {% else %}<span class="settings-hint">none</span>{% endif %}
+  {% endif %}
+{%- endmacro %}
+
+<h2>By event</h2>
+{% if stats.events %}
+<table class="list">
+  <tr><th>Event</th><th>Career</th><th>Season</th><th>Earnings (career)</th><th>Earnings (season)</th></tr>
+  {% for ev in stats.events %}
+  <tr>
+    <td><strong>{{ ev.event }}</strong></td>
+    <td>{{ block(ev.career) }}</td>
+    <td>{{ block(ev.season) }}</td>
+    <td>{{ '$%.2f'|format(ev.earnings.career) if ev.earnings.career else '' }}</td>
+    <td>{{ '$%.2f'|format(ev.earnings.season) if ev.earnings.season else '' }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="settings-hint">Nothing recorded yet. Results from rodeos scored in Rodeo Control are recorded from the Library page.</p>
+{% endif %}
+
+{% if runs %}
+<h2>Rides and runs ({{ runs|length }})</h2>
+<table class="list">
+  <tr><th>Date</th><th>Rodeo</th><th>Event</th><th>Result</th><th>Stock</th></tr>
+  {% for r in runs %}
+  <tr><td>{{ r.out_date }}</td><td>{{ r.rodeo }}</td><td>{{ r.event }}</td>
+      <td>{% if r.outcome in ('ride', 'time') %}{{ '%.2f'|format(r.score) if r.score is not none else '' }}{% else %}{{ outcomes.get(r.outcome, r.outcome) }}{% endif %}</td>
+      <td>{% if r.stock_id %}<a href="{{ url_for('library_stock_detail', sid=r.stock_id) }}">{{ r.stock_text }}</a>{% else %}{{ r.stock_text }}{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+{% if earnings %}
+<h2>Earnings ({{ earnings|length }})</h2>
+<table class="list">
+  <tr><th>Date</th><th>Rodeo</th><th>Event</th><th>Won</th></tr>
+  {% for e in earnings %}
+  <tr><td>{{ e.out_date }}</td><td>{{ e.rodeo }}</td><td>{{ e.event }}</td><td>{{ '$%.2f'|format(e.amount) }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<h2>Edit</h2>
+<form method="post" action="{{ url_for('library_edit_person', pid=person.id) }}" class="card-form library-row-single"
+      data-label="{{ person.name }}" data-name="{{ person.name }}" data-hometown="{{ person.hometown }}" data-sponsor="{{ person.sponsor }}">
+  <input type="hidden" name="back" value="detail">
+  <div class="grid">
+    <label>Name <input name="name" value="{{ person.name }}" required></label>
+    <label>Hometown <input name="hometown" value="{{ person.hometown }}"></label>
+    <label>Sponsor <input name="sponsor" value="{{ person.sponsor }}"></label>
+  </div>
+  <button type="submit" class="library-save" hidden>Save</button>
+  <button type="submit" name="delete" value="1" class="danger">Delete (and their results)</button>
+</form>
+
+{% if others %}
+<h2>Merge</h2>
+<form method="post" action="{{ url_for('library_edit_person', pid=person.id) }}" class="card-form" id="merge-form">
+  <p class="settings-hint">If this and another record are the same person, merge this one into the other: results and
+  earnings move over, any blank hometown or sponsor is filled in, and this record is removed.</p>
+  <label>Merge into
+    <select name="merge_into" required>
+      <option value="">Choose…</option>
+      {% for oid, oname in others %}<option value="{{ oid }}">{{ oname }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Merge</button>
+</form>
+{% endif %}
+
+<script src="{{ url_for('static', filename='library.js') }}"></script>
+<script>
+document.getElementById('merge-form')?.addEventListener('submit', ev => {
+  const sel = ev.target.merge_into;
+  if (!confirm('Merge ' + {{ person.name|tojson }} + ' into ' + sel.options[sel.selectedIndex].text + '? Their results move over and this record is removed.')) ev.preventDefault();
+});
+</script>
+{% endblock %}

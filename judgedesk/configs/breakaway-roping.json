@@ -1,0 +1,19 @@
+{
+  "id": "breakaway-roping",
+  "label": "Breakaway Roping",
+  "category": "timed",
+  "scoring": { "method": "penalty", "fields": [], "totalLabel": "Total Penalty" },
+  "stopwatch": { "enabled": false },
+  "flags": [
+    { "id": "barrier", "label": "+10 – BARRIER", "seconds": 10 },
+    { "id": "notimeillegalcatch", "label": "NO TIME – ILLEGAL CATCH" },
+    { "id": "notime", "label": "NO TIME" },
+    { "id": "rerun", "label": "RERUN" }
+  ],
+  "overrides": {
+    "notimeillegalcatch": "NO TIME – ILLEGAL CATCH",
+    "notime": "NO TIME",
+    "rerun": "RERUN"
+  },
+  "primaryFlags": ["notime", "rerun"]
+}

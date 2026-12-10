@@ -1,0 +1,22 @@
+{
+  "id": "team-roping",
+  "label": "Team Roping",
+  "category": "timed",
+  "scoring": { "method": "penalty", "fields": [], "totalLabel": "Total Penalty" },
+  "stopwatch": { "enabled": false },
+  "flags": [
+    { "id": "barrier", "label": "+10 – BARRIER", "seconds": 10 },
+    { "id": "onehindfoot", "label": "+5 – ONE HIND FOOT", "seconds": 5 },
+    { "id": "notimecrossfire", "label": "NO TIME – CROSSFIRE" },
+    { "id": "notimeillegalheadcatch", "label": "NO TIME – ILLEGAL HEAD CATCH" },
+    { "id": "notime", "label": "NO TIME" },
+    { "id": "rerun", "label": "RERUN" }
+  ],
+  "overrides": {
+    "notimecrossfire": "NO TIME – CROSSFIRE",
+    "notimeillegalheadcatch": "NO TIME – ILLEGAL HEAD CATCH",
+    "notime": "NO TIME",
+    "rerun": "RERUN"
+  },
+  "primaryFlags": ["notime", "rerun"]
+}

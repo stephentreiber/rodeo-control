@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Library: stock</h1>
+<p class="library-tabs"><a href="{{ url_for('library_page') }}#updates">Updates from this rodeo</a> ·
+  <a href="{{ url_for('library_page') }}#people">Contestants</a> · <a href="#stock">Stock</a> · <a href="#contractors">Contractors</a></p>
+
+<p class="library-incomplete">Stock records only include outs recorded here: rides scored in Rodeo Control and
+approved on the Library page. They're <strong>not complete records</strong> for any animal yet, so each one shows how
+many rodeos it's drawn from.</p>
+
+{% if not season %}<p class="settings-hint">No season start set, so only career stats show. Set it in
+<a href="{{ url_for('settings') }}">Settings → Library</a>.</p>{% endif %}
+
+<section class="library-section" id="stock">
+  <h2>Bucking stock ({{ animals|length }})</h2>
+  <form method="post" action="{{ url_for('library_stock_add') }}" class="card-form library-add">
+    <div class="grid">
+      <label>Contractor code <input name="contractor" list="contractor-codes"></label>
+      <label>Brand <input name="brand"></label>
+      <label>Name <input name="name"></label>
+    </div>
+    <button type="submit">Add to library</button>
+  </form>
+  <datalist id="contractor-codes">{% for c in contractors %}<option value="{{ c.code }}">{{ c.name }}</option>{% endfor %}</datalist>
+
+  {% if animals %}
+  <input type="search" id="library-filter" class="library-filter" placeholder="Search stock…" autocomplete="off">
+  <table class="list library-people library-stock">
+    <tr><th>Contractor</th><th>Brand</th><th>Name</th>
+        <th title="Career: outs / buck-off % / average stock score">Career</th>
+        <th title="This season: outs / buck-off % / average stock score">Season</th><th>Rodeos</th></tr>
+    {% for a in animals %}{% set c = a.stats.career %}{% set se = a.stats.season %}
+    <tr data-search="{{ (a.label ~ ' ' ~ a.contractor_name)|lower }}">
+      <td>{{ a.row.contractor }}{% if a.contractor_name %} <span class="settings-hint">{{ a.contractor_name }}</span>{% endif %}</td>
+      <td>{{ a.row.brand }}</td>
+      <td><a href="{{ url_for('library_stock_detail', sid=a.row.id) }}">{{ a.row.name or '(no name)' }}</a></td>
+      <td>{% if c.outs %}{{ c.outs }} out{{ 's' if c.outs != 1 }} · {{ c.buckoff_pct }}% BO{% if c.avg_mark is not none %} · {{ '%.2f'|format(c.avg_mark) }}{% endif %}{% else %}<span class="settings-hint">none yet</span>{% endif %}</td>
+      <td>{% if se and se.outs %}{{ se.outs }} · {{ se.buckoff_pct }}%{% if se.avg_mark is not none %} · {{ '%.2f'|format(se.avg_mark) }}{% endif %}{% elif se %}<span class="settings-hint">none</span>{% endif %}</td>
+      <td>{{ c.rodeos or '' }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</section>
+
+<section class="library-section" id="contractors">
+  <h2>Contractors ({{ contractors|length }})</h2>
+  <form method="post" action="{{ url_for('library_contractor_add') }}" class="card-form library-add">
+    <div class="grid">
+      <label>Code <input name="code" required></label>
+      <label>Full name (for lower thirds) <input name="name"></label>
+    </div>
+    <button type="submit">Add contractor</button>
+  </form>
+  {% if contractors %}
+  <table class="list library-people">
+    <tr><th>Code</th><th>Full name</th><th></th></tr>
+    {% for c in contractors %}
+    <tr>
+      <td><input type="text" name="code" value="{{ c.code }}" form="con-{{ c.id }}" required aria-label="Code"></td>
+      <td><input type="text" name="name" value="{{ c.name }}" form="con-{{ c.id }}" placeholder="full name" aria-label="Full name"></td>
+      <td class="library-row-buttons">
+        <form method="post" action="{{ url_for('library_contractor_edit', cid=c.id) }}" class="library-row" id="con-{{ c.id }}"
+              data-code="{{ c.code }}" data-name="{{ c.name }}" data-fields="code name" data-label="{{ c.code }}">
+          <button type="submit" class="library-save" hidden>Save</button>
+          <button type="submit" name="delete" value="1" class="danger">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</section>
+
+<script src="{{ url_for('static', filename='library.js') }}"></script>
+{% endblock %}

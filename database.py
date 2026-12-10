@@ -125,6 +125,11 @@ CREATE TABLE IF NOT EXISTS starting_earnings (
     FOREIGN KEY(event_id) REFERENCES events(id),
     FOREIGN KEY(competitor_id) REFERENCES competitors(id)
 );
+-- Library updates (see library.py) the operator chose to skip for this
+-- rodeo, so they don't keep coming back.
+CREATE TABLE IF NOT EXISTS library_dismissed (
+    key TEXT PRIMARY KEY
+);
 CREATE TABLE IF NOT EXISTS judge_scores (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     entry_id INTEGER NOT NULL,
@@ -172,6 +177,9 @@ DEFAULT_SETTINGS = {
     # XML files are written with every tag present but blank.
     "money_enabled": "",
     "money_split_unclaimed": "1",
+    # Which association's payout rules apply: "cpra" or "prca" (see
+    # money.rulebook).
+    "money_rulebook": "cpra",
 }
 
 
@@ -343,6 +351,12 @@ def init_db():
         conn.execute("ALTER TABLE events ADD COLUMN purse_split INTEGER NOT NULL DEFAULT 0")
     if "winning_purse" not in ev_cols_aa:
         conn.execute("ALTER TABLE events ADD COLUMN winning_purse REAL")
+    # Custom leaderboard fields (see custom_fields.py): an event's own
+    # templates; NULL = use the rodeo's (settings custom_a / custom_b).
+    if "custom_a" not in ev_cols_aa:
+        conn.execute("ALTER TABLE events ADD COLUMN custom_a TEXT")
+    if "custom_b" not in ev_cols_aa:
+        conn.execute("ALTER TABLE events ADD COLUMN custom_b TEXT")
 
     # When average money pays (see money.py): NULL = after the event's last
     # round; a number = after that round; average_pays_live = 1 means it

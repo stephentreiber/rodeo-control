@@ -1,0 +1,14 @@
+{
+  "id": "tie-down-roping",
+  "label": "Tie-Down Roping",
+  "category": "timed",
+  "scoring": { "method": "penalty", "fields": [], "totalLabel": "Total Penalty" },
+  "stopwatch": { "enabled": false },
+  "flags": [
+    { "id": "barrier", "label": "+10 – BARRIER", "seconds": 10 },
+    { "id": "notime", "label": "NO TIME" },
+    { "id": "rerun", "label": "RERUN" }
+  ],
+  "overrides": { "notime": "NO TIME", "rerun": "RERUN" },
+  "primaryFlags": ["notime", "rerun"]
+}

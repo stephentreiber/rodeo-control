@@ -1,0 +1,15 @@
+{
+  "id": "barrel-racing",
+  "label": "Barrel Racing",
+  "category": "timed",
+  "scoring": { "method": "penalty", "fields": [], "totalLabel": "Total Penalty" },
+  "stopwatch": { "enabled": false },
+  "flags": [
+    { "id": "barrel1", "label": "+5 – BARREL 1", "seconds": 5 },
+    { "id": "barrel2", "label": "+5 – BARREL 2", "seconds": 5 },
+    { "id": "barrel3", "label": "+5 – BARREL 3", "seconds": 5 },
+    { "id": "notime", "label": "NO TIME" }
+  ],
+  "overrides": { "notime": "NO TIME" },
+  "primaryFlags": ["notime"]
+}

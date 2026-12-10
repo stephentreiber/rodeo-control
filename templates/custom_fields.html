@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Custom Fields
+  <span class="tip" tabindex="0">?
+    <span class="tip-bubble">Build your own leaderboard text, e.g. "JOHN SMITH on WILD MOON - 86.50", for the round
+    and aggregate leaderboard XML. Two fields, <code>custom_a</code> and <code>custom_b</code>, so you can keep the
+    name and stock in one and the score in another and line them up as separate columns.</span>
+  </span>
+</h1>
+
+<p class="settings-hint">Click a chip to add it, drag chips to reorder them, and type whatever you want between them
+(" on ", " - ", brackets…). Text in front of a chip only shows when that chip has something in it, so blank stock or
+an empty score never leaves a stray " on " or " - ". <strong>Aa</strong> outputs that chip in Title Case (the data
+itself stays in capitals). Stock chips are blank on the aggregate leaderboard, which spans several rides.</p>
+<p class="settings-hint">XML: each leaderboard <code>&lt;entry&gt;</code> gets <code>custom_a</code> and
+<code>custom_b</code>; the board gets <code>all_custom_a</code> / <code>all_custom_b</code> (one line per row, like
+<code>all_names</code>) and <code>custom_a_1</code>, <code>custom_a_2</code>… per row. In
+<code>round_leaderboard.xml</code> and <code>aggregate_leaderboard.xml</code>.</p>
+
+<script type="application/json" id="cf-chips">{{ chips|tojson }}</script>
+
+<form method="post" id="cf-form">
+  <div class="settings-section">
+    <h2>For the whole rodeo</h2>
+    <p class="settings-hint">Used by every event that doesn't have its own below.</p>
+    <label class="cf-preview-pick">Preview with
+      <select id="cf-preview-event">
+        {% for ev in events %}<option value="{{ ev.id }}" {{ 'selected' if ev.id == preview_event }}>{{ ev.name }}</option>{% endfor %}
+      </select>
+    </label>
+    {% for key, value in [('custom_a', custom_a), ('custom_b', custom_b)] %}
+    <div class="cf-builder" data-name="{{ key }}" data-value="{{ value }}" data-label="{{ key }}" data-preview="#cf-preview-event"></div>
+    {% endfor %}
+  </div>
+
+  {% if events %}
+  <div class="settings-section">
+    <h2>Event overrides</h2>
+    <p class="settings-hint">Give an event its own template when it needs something different, e.g. no stock for a
+    timed event (though blank stock already drops out on its own).</p>
+    {% for ev in events %}
+    <div class="cf-event">
+      <h3>{{ ev.name }}</h3>
+      {% for key in ('custom_a', 'custom_b') %}
+      {% set own = ev[key] is not none %}
+      <label class="cf-own"><input type="checkbox" name="own_{{ key }}__{{ ev.id }}" value="1" {{ 'checked' if own }}
+             data-toggle="#cf-{{ key }}-{{ ev.id }}" style="width:auto;margin-right:6px;">
+        Own <code>{{ key }}</code> for {{ ev.name }}</label>
+      <div id="cf-{{ key }}-{{ ev.id }}" class="cf-builder" data-name="{{ key }}__{{ ev.id }}"
+           data-value="{{ ev[key] if own else '' }}" data-label="{{ key }}" data-event="{{ ev.id }}" {{ 'hidden' if not own }}></div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <button type="submit">Save</button>
+</form>
+
+<script src="{{ url_for('static', filename='custom_fields.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,291 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Library
+  <span class="tip" tabindex="0">?
+    <span class="tip-bubble">The library keeps contestants from one rodeo to the next, in its own file
+    (<code>library.db</code>) that starting a new rodeo doesn't touch. The draw sheet's <strong>Add competitor
+    to draw</strong> box searches it. Nothing from a rodeo goes into the library until you approve it below, so
+    a typo in a draw can't overwrite it.</span>
+  </span>
+</h1>
+
+<p class="library-tabs"><a href="#updates">Updates from this rodeo</a> · <a href="#people">Contestants</a> ·
+  <a href="{{ url_for('library_stock_page') }}">Stock &amp; contractors</a></p>
+
+{% set sp = stock_pending %}{% set rp = results_pending %}
+{% set n_runs = rp.runs|length + rp.changed_runs|length %}{% set n_money = rp.earnings|length + rp.changed_earnings|length %}
+<section class="library-section" id="updates">
+  <h2>Updates from this rodeo</h2>
+  {% if not pending.new and not pending.changes and not sp.contractors and not sp.new and not sp.renamed and not sp.outs and not sp.changed_outs and not n_runs and not n_money %}
+  <p class="settings-hint">Nothing waiting. Everyone and everything in this rodeo matches the library.</p>
+  {% endif %}
+
+  {% if pending.new %}
+  <h3 class="money-subhead">New to the library ({{ pending.new|length }})</h3>
+  {% if safe_to_add %}
+  <form method="post" action="{{ url_for('library_apply') }}" class="library-bulk"
+        onsubmit='return confirm({{ ("Add " ~ safe_to_add ~ " new " ~ ("person" if safe_to_add == 1 else "people") ~ " to the library? Names flagged as a possible typo are left for you to check one at a time.")|tojson }});'>
+    <input type="hidden" name="action" value="add_all">
+    <button type="submit">Add all {{ safe_to_add }}{{ ' not flagged' if safe_to_add != pending.new|length }}</button>
+  </form>
+  {% endif %}
+  <table class="list library-updates">
+    <tr><th>Name</th><th>Hometown</th><th>Sponsor</th><th></th></tr>
+    {% for n in pending.new %}
+    <tr class="{{ 'library-typo' if n.close or n.close_new }}">
+      <td><strong>{{ n.name }}</strong>
+        {% if n.close %}<div class="library-flag">Possible typo of <strong>{{ n.close.name }}</strong>{% if n.close.hometown %} ({{ n.close.hometown }}){% endif %}, already in the library.</div>{% endif %}
+        {% if n.close_new %}<div class="library-flag">Looks a lot like <strong>{{ n.close_new }}</strong>, also in this rodeo. Check which spelling is right before adding.</div>{% endif %}
+      </td>
+      <td>{{ n.hometown }}</td>
+      <td>{{ n.sponsor }}</td>
+      <td class="library-actions">
+        {% if n.close %}
+        <form method="post" action="{{ url_for('library_apply') }}"
+              onsubmit='return confirm({{ ("Change " ~ n.name ~ " to " ~ n.close.name ~ " in this rodeo?")|tojson }});'>
+          <input type="hidden" name="action" value="link">
+          <input type="hidden" name="competitor_id" value="{{ n.competitor_id }}">
+          <input type="hidden" name="person_id" value="{{ n.close.id }}">
+          <button type="submit">Use {{ n.close.name }}</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('library_apply') }}"
+              {% if n.close %}onsubmit='return confirm({{ ("Add " ~ n.name ~ " as a different person from " ~ n.close.name ~ "?")|tojson }});'{% endif %}>
+          <input type="hidden" name="action" value="add">
+          <input type="hidden" name="competitor_id" value="{{ n.competitor_id }}">
+          <button type="submit" class="{{ 'secondary' if n.close }}">Add{{ ' as new' if n.close }}</button>
+        </form>
+        <form method="post" action="{{ url_for('library_apply') }}">
+          <input type="hidden" name="action" value="skip">
+          <input type="hidden" name="key" value="{{ n.key }}">
+          <button type="submit" class="secondary" title="Don't add, and don't ask again for this rodeo">Skip</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  {% if pending.changes %}
+  <h3 class="money-subhead">Different from the library ({{ pending.changes|length }})</h3>
+  <table class="list library-updates">
+    <tr><th>Name</th><th></th><th>This rodeo</th><th>Library</th><th></th></tr>
+    {% for c in pending.changes %}
+    <tr>
+      <td><strong>{{ c.name }}</strong></td>
+      <td>{{ c.field|capitalize }}</td>
+      <td class="library-new-value">{{ c.rodeo_value }}</td>
+      <td class="library-old-value">{{ c.library_value or '(blank)' }}</td>
+      <td class="library-actions">
+        <form method="post" action="{{ url_for('library_apply') }}"
+              onsubmit='return confirm({{ ("Change " ~ c.name ~ "'s " ~ c.field ~ " in the library from \"" ~ (c.library_value or "(blank)") ~ "\" to \"" ~ c.rodeo_value ~ "\"?")|tojson }});'>
+          <input type="hidden" name="action" value="update_library">
+          <input type="hidden" name="competitor_id" value="{{ c.competitor_id }}">
+          <input type="hidden" name="field" value="{{ c.field }}">
+          <button type="submit">Update library</button>
+        </form>
+        {% if c.library_value %}
+        <form method="post" action="{{ url_for('library_apply') }}">
+          <input type="hidden" name="action" value="use_library">
+          <input type="hidden" name="competitor_id" value="{{ c.competitor_id }}">
+          <input type="hidden" name="field" value="{{ c.field }}">
+          <button type="submit" class="secondary" title="Fix this rodeo instead: use the library's {{ c.field }}">Use library's</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('library_apply') }}">
+          <input type="hidden" name="action" value="skip">
+          <input type="hidden" name="key" value="{{ c.key }}">
+          <button type="submit" class="secondary" title="Leave both as they are, and don't ask again for this rodeo">Skip</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  {% if sp.contractors %}
+  <h3 class="money-subhead">New stock contractors ({{ sp.contractors|length }})</h3>
+  <p class="settings-hint">Add contractors first: once a code is known, stock from it reads correctly
+  (contractor, brand, name). The full name is what lower thirds show.</p>
+  <table class="list library-updates">
+    <tr><th>Code</th><th>Full name</th><th></th></tr>
+    {% for code in sp.contractors %}
+    <tr>
+      <td><strong>{{ code }}</strong></td>
+      <td><input type="text" name="contractor_name" form="con-{{ loop.index }}" placeholder="e.g. C5 Rodeo Company"></td>
+      <td class="library-actions">
+        <form method="post" action="{{ url_for('library_apply') }}" id="con-{{ loop.index }}">
+          <input type="hidden" name="action" value="add_contractor">
+          <input type="hidden" name="code" value="{{ code }}">
+          <button type="submit">Add</button>
+        </form>
+        <form method="post" action="{{ url_for('library_apply') }}">
+          <input type="hidden" name="action" value="skip">
+          <input type="hidden" name="key" value="con:{{ code }}">
+          <button type="submit" class="secondary" title="Not a contractor code, or don't add -- don't ask again for this rodeo">Skip</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  {% if sp.new %}
+  <h3 class="money-subhead">New bucking stock ({{ sp.new|length }})</h3>
+  {% if safe_stock %}
+  <form method="post" action="{{ url_for('library_apply') }}" class="library-bulk"
+        onsubmit='return confirm({{ ("Add " ~ safe_stock ~ " animal" ~ ("" if safe_stock == 1 else "s") ~ " to the library? Possible typos are left for you to check one at a time.")|tojson }});'>
+    <input type="hidden" name="action" value="add_all_stock">
+    <button type="submit">Add all {{ safe_stock }}{{ ' not flagged' if safe_stock != sp.new|length }}</button>
+  </form>
+  {% endif %}
+  <table class="list library-updates">
+    <tr><th>Draw says</th><th>Contractor</th><th>Brand</th><th>Name</th><th></th></tr>
+    {% for n in sp.new %}
+    <tr class="{{ 'library-typo' if n.close }}">
+      <td>{{ n.text }}
+        {% if n.close %}<div class="library-flag">Possible typo of <strong>{{ n.close.contractor }} {{ n.close.brand }} {{ n.close.name }}</strong>, already in the library. If it's the same animal, fix the draw, or add it and use Merge on the Stock page.</div>{% endif %}
+      </td>
+      <td>{{ n.contractor or '—' }}</td>
+      <td>{{ n.brand or '—' }}</td>
+      <td>{{ n.name or '—' }}</td>
+      <td class="library-actions">
+        <form method="post" action="{{ url_for('library_apply') }}">
+          <input type="hidden" name="action" value="add_stock">
+          <input type="hidden" name="key" value="{{ n.key }}">
+          <button type="submit" class="{{ 'secondary' if n.close }}">Add{{ ' as new' if n.close }}</button>
+        </form>
+        <form method="post" action="{{ url_for('library_apply') }}">
+          <input type="hidden" name="action" value="skip">
+          <input type="hidden" name="key" value="{{ n.key }}">
+          <button type="submit" class="secondary" title="Don't add, and don't ask again for this rodeo">Skip</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  {% if sp.renamed %}
+  <h3 class="money-subhead">Stock with a different name ({{ sp.renamed|length }})</h3>
+  <table class="list library-updates">
+    <tr><th>Library</th><th>This rodeo calls it</th><th></th></tr>
+    {% for r in sp.renamed %}
+    <tr>
+      <td class="library-old-value">{{ r.stock.contractor }} {{ r.stock.brand }} {{ r.stock.name }}</td>
+      <td class="library-new-value">{{ r.name }}</td>
+      <td class="library-actions">
+        <form method="post" action="{{ url_for('library_apply') }}"
+              onsubmit='return confirm({{ ("Rename " ~ r.stock.contractor ~ " " ~ r.stock.brand ~ " " ~ r.stock.name ~ " to " ~ r.name ~ " in the library? Its outs stay with it.")|tojson }});'>
+          <input type="hidden" name="action" value="rename_stock">
+          <input type="hidden" name="key" value="{{ r.key }}">
+          <button type="submit">Rename in library</button>
+        </form>
+        <form method="post" action="{{ url_for('library_apply') }}">
+          <input type="hidden" name="action" value="skip">
+          <input type="hidden" name="key" value="{{ r.key }}">
+          <button type="submit" class="secondary" title="Keep the library's name">Skip</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  {% if sp.outs or sp.changed_outs %}
+  <h3 class="money-subhead">Outs to record ({{ sp.outs|length + sp.changed_outs|length }})</h3>
+  <p class="settings-hint">Finished rides on stock that's in the library{% if sp.changed_outs %}, plus
+  {{ sp.changed_outs|length }} already recorded that have changed since (a corrected score or call){% endif %}.
+  Outs are scored rides, BO, DG, SLAP and MO; buck-offs are BO, DG and SLAP. No scores, DQs, No Shows and re-rides
+  aren't recorded.</p>
+  <details {{ 'open' if (sp.outs|length + sp.changed_outs|length) <= 15 }}><summary>Show the rides</summary>
+  <table class="list library-updates">
+    <tr><th>Stock</th><th>Rider</th><th>Event</th><th>Outcome</th><th>Stock score</th><th>Ride score</th></tr>
+    {% for o in sp.outs %}
+    <tr><td>{{ o.text }}</td><td>{{ o.rider }}</td><td>{{ o.event }}</td><td>{{ {'scored': 'Scored', 'bo': 'BO', 'dg': 'DG', 'slap': 'SLAP', 'mo': 'MO'}[o.outcome] }}</td>
+        <td>{{ '%.2f'|format(o.stock_mark) if o.stock_mark is not none else '—' }}</td>
+        <td>{{ '%.2f'|format(o.ride_score) if o.ride_score is not none else '' }}</td></tr>
+    {% endfor %}
+    {% for c in sp.changed_outs %}{% set o = c.ride %}
+    <tr class="library-changed"><td>{{ o.text }} <em>(changed)</em></td><td>{{ o.rider }}</td><td>{{ o.event }}</td><td>{{ {'scored': 'Scored', 'bo': 'BO', 'dg': 'DG', 'slap': 'SLAP', 'mo': 'MO'}[o.outcome] }}</td>
+        <td>{{ '%.2f'|format(o.stock_mark) if o.stock_mark is not none else '—' }}</td>
+        <td>{{ '%.2f'|format(o.ride_score) if o.ride_score is not none else '' }}</td></tr>
+    {% endfor %}
+  </table>
+  </details>
+  <form method="post" action="{{ url_for('library_apply') }}" class="library-bulk"
+        onsubmit='return confirm({{ ("Record " ~ (sp.outs|length + sp.changed_outs|length) ~ " out(s) in the library?")|tojson }});'>
+    <input type="hidden" name="action" value="record_outs">
+    <button type="submit">Record {{ sp.outs|length + sp.changed_outs|length }} out{{ 's' if (sp.outs|length + sp.changed_outs|length) != 1 }}</button>
+  </form>
+  {% endif %}
+
+  {% if n_runs or n_money %}
+  <h3 class="money-subhead">Contestant results to record ({{ n_runs }} ride{{ 's' if n_runs != 1 }}/run{{ 's' if n_runs != 1 }}{% if n_money %}, {{ n_money }} earnings{% endif %})</h3>
+  <p class="settings-hint">Finished rides and runs by contestants in the library{% if n_money %}, and the money each won here
+  per event (rounds + average, not starting earnings){% endif %}{% if rp.changed_runs or rp.changed_earnings %}, including
+  {{ rp.changed_runs|length + rp.changed_earnings|length }} already recorded that have changed since{% endif %}.
+  Add new contestants above first to include them. Money can still change until the rodeo is over; anything that changes
+  shows up here again.</p>
+  <details><summary>Show the results</summary>
+  <table class="list library-updates">
+    <tr><th>Contestant</th><th>Event</th><th>Result</th><th>Stock</th></tr>
+    {% for r in rp.runs + rp.changed_runs|map(attribute='row')|list %}
+    <tr><td>{{ r.name }}</td><td>{{ r.event }}</td>
+        <td>{{ {'ride': '', 'time': '', 'bo': 'BO', 'dg': 'DG', 'slap': 'SLAP', 'mo': 'MO', 'nt': 'NT'}[r.outcome] }}{{ '%.2f'|format(r.score) if r.score is not none }}</td>
+        <td>{{ r.stock_text }}</td></tr>
+    {% endfor %}
+    {% for r in rp.earnings + rp.changed_earnings|map(attribute='row')|list %}
+    <tr><td>{{ r.name }}</td><td>{{ r.event }}</td><td>{{ '$%.2f'|format(r.amount) }} won</td><td></td></tr>
+    {% endfor %}
+  </table>
+  </details>
+  <form method="post" action="{{ url_for('library_apply') }}" class="library-bulk"
+        onsubmit='return confirm({{ ("Record " ~ n_runs ~ " ride(s)/run(s)" ~ ((" and " ~ n_money ~ " earnings") if n_money else "") ~ " in the library?")|tojson }});'>
+    <input type="hidden" name="action" value="record_results">
+    <button type="submit">Record contestant results</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="library-section" id="people">
+  <h2>Contestants in the library ({{ people|length }})</h2>
+  <form method="post" action="{{ url_for('library_add_person') }}" class="card-form library-add">
+    <div class="grid">
+      <label>Name <input name="name" required></label>
+      <label>Hometown <input name="hometown"></label>
+      <label>Sponsor <input name="sponsor"></label>
+    </div>
+    <button type="submit">Add to library</button>
+  </form>
+
+  {% if people %}
+  <input type="search" id="library-filter" class="library-filter" placeholder="Search the library…" autocomplete="off">
+  <table class="list library-people">
+    <tr><th>Name</th><th>Hometown</th><th>Sponsor</th><th></th></tr>
+    {% for p in people %}
+    <tr data-search="{{ (p.name ~ ' ' ~ p.hometown ~ ' ' ~ p.sponsor)|lower }}">
+      <td><input type="text" name="name" value="{{ p.name }}" aria-label="Name" required form="lib-{{ p.id }}"></td>
+      <td><input type="text" name="hometown" value="{{ p.hometown }}" placeholder="hometown" aria-label="Hometown" form="lib-{{ p.id }}"></td>
+      <td><input type="text" name="sponsor" value="{{ p.sponsor }}" placeholder="sponsor" aria-label="Sponsor" form="lib-{{ p.id }}"></td>
+      <td class="library-row-buttons">
+        <form method="post" action="{{ url_for('library_edit_person', pid=p.id) }}" class="library-row" id="lib-{{ p.id }}" data-label="{{ p.name }}"
+              data-name="{{ p.name }}" data-hometown="{{ p.hometown }}" data-sponsor="{{ p.sponsor }}">
+          <a href="{{ url_for('library_edit_person', pid=p.id) }}" class="button-link">View</a>
+          <button type="submit" class="library-save" hidden>Save</button>
+          <button type="submit" name="delete" value="1" class="danger">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</section>
+
+<script>
+{% if request.args.get('added') %}
+document.querySelector('.library-add input[name=name]').focus();
+{% endif %}
+</script>
+<script src="{{ url_for('static', filename='library.js') }}"></script>
+{% endblock %}

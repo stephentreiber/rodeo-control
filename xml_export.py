@@ -7,6 +7,8 @@ import scoring
 import importer
 import results
 import money
+import library
+import custom_fields
 
 # Placeholder swapped for the literal "&#13;" (carriage return) character
 # reference right before writing to disk. A raw CR character in .text would
@@ -65,6 +67,43 @@ def _add_all_fields(root, rows, score_for):
     _sub(root, "all_names", join_with_cr([n[0] for n in team_names]))
     _sub(root, "all_lastnames", join_with_cr([n[1] for n in team_names]))
     _sub(root, "all_scores", join_with_cr([score_for(r) for r in limited]))
+
+
+def _add_custom_fields(root, event_row, rows, score_for, total_for=None):
+    """custom_a / custom_b (see custom_fields.py): all_custom_a and
+    all_custom_b (CR-joined, lined up with all_names etc.), custom_a_N /
+    custom_b_N per slot, and each row's own values in r["_custom"] for its
+    <entry>. Always present; blank with no template. Never raises."""
+    texts = {}
+    try:
+        conn = get_conn()
+        templates = custom_fields.templates_for(conn, event_row) if event_row is not None else ("", "")
+        conn.close()
+        lib = None
+        if any(templates):
+            try:
+                lib = library.get_conn()
+            except Exception:
+                lib = None
+        for r in rows:
+            r["_custom"] = ("", "")
+            if any(templates):
+                values = custom_fields.row_values(r, score_for(r), total_for(r) if total_for else "", lib)
+                r["_custom"] = tuple(custom_fields.render(t, values) if t else "" for t in templates)
+        if lib is not None:
+            lib.close()
+    except Exception as e:  # a bad template must never stop the leaderboard writing
+        print(f"[Rodeo Control] custom fields skipped: {e}")
+        for r in rows:
+            r["_custom"] = ("", "")
+    limited = _limited_rows(rows)
+    _sub(root, "all_custom_a", join_with_cr([r["_custom"][0] for r in limited]))
+    _sub(root, "all_custom_b", join_with_cr([r["_custom"][1] for r in limited]))
+    count = _fixed_slot_count()
+    for i in range(1, count + 1):
+        r = rows[i - 1] if i <= len(rows) else None
+        _sub(root, f"custom_a_{i}", r["_custom"][0] if r else "")
+        _sub(root, f"custom_b_{i}", r["_custom"][1] if r else "")
 
 
 FIXED_SLOT_FALLBACK = 20
@@ -273,6 +312,94 @@ def _add_money_fields(root, rows):
         _sub(root, f"total_money_{i}", r["total_text"] if r else "")
 
 
+# Who's Up stock tags (see library.py). The stats come only from outs
+# recorded in the library, so they're incomplete -- stock_rodeos says how
+# many rodeos they're drawn from.
+STOCK_TAGS = ["stock_contractor", "stock_contractor_code", "stock_brand", "stock_name",
+              "stock_outs", "stock_buckoff_pct", "stock_avg_score", "stock_rodeos",
+              "stock_season_outs", "stock_season_buckoff_pct", "stock_season_avg_score", "stock_season_rodeos"]
+
+
+def _stock_values(draw_animal, judged):
+    """{tag: text} for the animal in draw_animal; every tag blank when
+    there's no stock, it's not a roughstock event, or the library can't
+    be read."""
+    values = {t: "" for t in STOCK_TAGS}
+    if not judged or not (draw_animal or "").strip():
+        return values
+    try:
+        lib = library.get_conn()
+        try:
+            contractor, brand, name, animal = library.stock_for_text(lib, draw_animal)
+            values.update(stock_contractor=library.contractor_name(lib, contractor) or contractor,
+                          stock_contractor_code=contractor, stock_brand=brand, stock_name=name)
+            if animal:
+                st = library.stock_stats(lib, animal["id"])
+                for prefix, block in (("stock_", st["career"]), ("stock_season_", st["season"])):
+                    if block and block["outs"]:
+                        values[prefix + "outs"] = str(block["outs"])
+                        values[prefix + "buckoff_pct"] = library.format_pct(block["buckoff_pct"])
+                        values[prefix + "avg_score"] = library.format_mark(block["avg_mark"])
+                        values[prefix + "rodeos"] = str(block["rodeos"])
+        finally:
+            lib.close()
+    except Exception as e:  # the library must never stop Who's Up from writing
+        print(f"[Rodeo Control] stock stats unavailable: {e}")
+    return values
+
+
+# Who's Up contestant tags (see library.py person_stats): the current
+# contestant's record in this event, from results recorded in the
+# library (incomplete -- contestant_rodeos says from how many rodeos).
+# Riding events fill outs/rides/ride %/buck-offs/high/average score;
+# timed events fill runs/times/no times/fastest/average time.
+_RIDE_KEYS = ["outs", "rides", "ride_pct", "buckoffs", "high_score", "avg_score"]
+_RUN_KEYS = ["runs", "times", "no_times", "fastest", "avg_time"]
+CONTESTANT_TAGS = (["contestant_" + k for k in _RIDE_KEYS + _RUN_KEYS + ["earnings", "total_earnings", "rodeos"]]
+                   + ["contestant_season_" + k for k in _RIDE_KEYS + _RUN_KEYS + ["earnings", "total_earnings", "rodeos"]])
+
+
+def _fmt_stat(key, value):
+    if value is None:
+        return ""
+    if key == "ride_pct":
+        return f"{value}%"
+    if key in ("high_score", "avg_score", "fastest", "avg_time"):
+        return f"{value:.2f}"
+    return str(value)
+
+
+def _contestant_values(name, event_name, role=""):
+    values = {t: "" for t in CONTESTANT_TAGS}
+    if not (name or "").strip():
+        return values
+    try:
+        lib = library.get_conn()
+        try:
+            person = library.person_by_name(lib, name)
+            if not person:
+                return values
+            st = library.person_stats(lib, person["id"])
+            label = library.event_label(event_name, role)
+            ev = next((e for e in st["events"] if e["event"] == label), None)
+            for prefix, part in (("contestant_", "career"), ("contestant_season_", "season")):
+                block = ev[part] if ev else None
+                if block:
+                    for k in (_RIDE_KEYS if block["kind"] == "ride" else _RUN_KEYS):
+                        values[prefix + k] = _fmt_stat(k, block[k])
+                won = ev["earnings"][part] if ev else None
+                values[prefix + "earnings"] = money.format_money(won) if won else ""
+                total = st["earnings"][part]
+                values[prefix + "total_earnings"] = money.format_money(total) if total else ""
+                rodeos = st["rodeos"][part]
+                values[prefix + "rodeos"] = str(rodeos) if rodeos else ""
+        finally:
+            lib.close()
+    except Exception as e:  # the library must never stop Who's Up from writing
+        print(f"[Rodeo Control] contestant stats unavailable: {e}")
+    return values
+
+
 def export_whos_up():
     conn = get_conn()
     row = conn.execute(
@@ -328,6 +455,8 @@ def export_whos_up():
         _sub(root, "aggregate_score", "")
         _sub(root, "round_money", "")
         _sub(root, "total_money", "")
+        for tag in STOCK_TAGS + CONTESTANT_TAGS:
+            _sub(root, tag, "")
     elif row and row["entry_id"]:
         # Show the penalty code (NT, BO, MO, DQ, etc.) once one's been
         # entered, not just a numeric score -- important for the audience
@@ -370,10 +499,14 @@ def export_whos_up():
             total_money_text = money.format_money(total) if total else ""
         _sub(root, "round_money", round_money_text)
         _sub(root, "total_money", total_money_text)
+        for tag, value in _stock_values(row["draw_animal"], row["scoring_type"] == "judged").items():
+            _sub(root, tag, value)
+        for tag, value in _contestant_values(row["name"], row["event_name"], "Header" if row["is_team"] else "").items():
+            _sub(root, tag, value)
     else:
         for tag in ["draw_number", "name", "hometown", "sponsor", "heeler_name", "heeler_hometown",
                     "draw_animal", "notes", "event", "round", "round_score", "time_plus_penalty",
-                    "round_rank", "aggregate_rank", "aggregate_score", "round_money", "total_money"]:
+                    "round_rank", "aggregate_rank", "aggregate_score", "round_money", "total_money"] + STOCK_TAGS + CONTESTANT_TAGS:
             _sub(root, tag, "")
     conn.close()
     return _write_xml(root, "whos_up.xml")
@@ -433,6 +566,7 @@ def export_round_leaderboard():
     _add_all_fields(root, rows, lambda r: _format_score(r["score_value"], scoring_type))
     _add_numbered_fields(root, rows, lambda r: _format_score(r["score_value"], scoring_type))
     _add_money_fields(root, rows)
+    _add_custom_fields(root, event_row, rows, lambda r: _format_score(r["score_value"], scoring_type))
 
     for r in rows:
         full_names, last_names = _team_names(r["name"], r["partner"], r.get("entry_label", ""))
@@ -447,6 +581,8 @@ def export_round_leaderboard():
         _sub(entry_el, "team_last_names", last_names)
         _sub(entry_el, "money", r["money_text"])
         _sub(entry_el, "total_money", r["total_text"])
+        _sub(entry_el, "custom_a", r["_custom"][0])
+        _sub(entry_el, "custom_b", r["_custom"][1])
 
     return _write_xml(root, "round_leaderboard.xml")
 
@@ -505,6 +641,9 @@ def export_aggregate_leaderboard():
         lambda r: f"{_format_number(r['total'], scoring_type)}/{r['head']}",
     )
     _add_money_fields(root, rows)
+    _add_custom_fields(root, event_row, rows,
+                       lambda r: f"{_format_number(r['total'], scoring_type)}/{r['head']}",
+                       lambda r: _format_number(r["total"], scoring_type))
 
     for r in rows:
         full_names, last_names = _team_names(r["name"], r["partner"], r.get("entry_label", ""))
@@ -520,6 +659,8 @@ def export_aggregate_leaderboard():
         _sub(entry_el, "team_last_names", last_names)
         _sub(entry_el, "money", r["money_text"])
         _sub(entry_el, "total_money", r["total_text"])
+        _sub(entry_el, "custom_a", r["_custom"][0])
+        _sub(entry_el, "custom_b", r["_custom"][1])
 
     return _write_xml(root, "aggregate_leaderboard.xml")
 
@@ -706,3 +847,49 @@ def export_all():
     export_money_leaderboard()
     export_all_around_leaderboard()
     export_fifty_fifty()
+
+
+def preview_custom(event_id, template, limit=5):
+    """What a custom field template gives for an event's leaderboards right
+    now: {"round": [...], "round_label": "Round 2", "aggregate": [...]}.
+    Uses the live round if this is the live event, else the latest round
+    with results. For the Custom Fields page."""
+    conn = get_conn()
+    out = {"round": [], "round_label": "", "aggregate": []}
+    try:
+        ev = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone() if event_id else None
+        if not ev:
+            return out
+        st = ev["scoring_type"]
+        numbers = [r[0] for r in conn.execute(
+            "SELECT DISTINCT round_number FROM rounds WHERE event_id = ? ORDER BY round_number", (ev["id"],))]
+        live = str(get_setting("live_event_id")) == str(ev["id"]) and get_setting("active_round_number")
+        rows, chosen = [], None
+        for n in ([int(live)] if live and str(live).isdigit() else []) + list(reversed(numbers)):
+            rows = [dict(r) for r in results.round_results(conn, ev["id"], n, st)]
+            if rows:
+                chosen = n
+                break
+        ev_money = money.event_money(conn, ev) if money.enabled() else None
+        if rows:
+            won = ev_money["rounds"].get(int(chosen), {}) if ev_money else {}
+            _money_texts(ev, rows, won, ev_money)
+        agg = [dict(r) for r in results.aggregate_results(conn, ev["id"], st)]
+        _money_texts(ev, agg, ev_money["average"] if ev_money else {}, ev_money)
+        for group in (rows, agg):
+            if not ev["is_team"]:
+                for r in group:
+                    r["partner"] = ""
+        lib = library.get_conn()
+        try:
+            out["round"] = [custom_fields.render(template, custom_fields.row_values(
+                r, _format_score(r["score_value"], st), "", lib)) for r in rows[:limit]]
+            out["aggregate"] = [custom_fields.render(template, custom_fields.row_values(
+                r, f"{_format_number(r['total'], st)}/{r['head']}", _format_number(r["total"], st), lib))
+                for r in agg[:limit]]
+        finally:
+            lib.close()
+        out["round_label"] = f"Round {chosen}" if chosen is not None else ""
+    finally:
+        conn.close()
+    return out

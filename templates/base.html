@@ -83,6 +83,8 @@
       <button type="button" class="nav-dropdown-toggle">Manage <span class="nav-caret">▾</span></button>
       <div class="nav-dropdown-menu nav-dropdown-menu-right">
         <a href="{{ url_for('competitors') }}">Competitors</a>
+        <a href="{{ url_for('library_page') }}">Library</a>
+        <a href="{{ url_for('custom_fields_page') }}">Custom Fields</a>
         <a href="{{ url_for('import_page') }}">Import Draw</a>
         <a href="{{ url_for('guests_page') }}">Guests</a>
         <a href="{{ url_for('stock_page') }}">Stock</a>
@@ -114,7 +116,7 @@
   {% endwith %}
   {% block content %}{% endblock %}
 </main>
-<footer class="build-stamp">Build 2026-12-08-c</footer>
+<footer class="build-stamp">Build 2026-12-10-e</footer>
 
 <a href="#top" id="back-to-top" class="back-to-top" title="Back to top">↑</a>
 

@@ -55,12 +55,67 @@ STANDARD_PAYTABLES = [
 ]
 
 
+# Standard PRCA percentage splits (2025 rule book R5.4.1, R5.4.2). The
+# timed 6 and 8 place splits are the same numbers as CPRA's; the riding
+# ones differ, and one-head timed events (no average or finals) can pay
+# 10, 12 or 15 places.
+STANDARD_PAYTABLES_PRCA = [
+    ("PRCA 4 places", [40, 30, 20, 10]),
+    ("PRCA Riding 6 places", [33, 25, 18, 12, 7, 5]),
+    ("PRCA Riding 8 places", [30, 23, 17, 11, 7, 5, 4, 3]),
+    ("PRCA Timed 6 places", [29, 24, 19, 14, 9, 5]),
+    ("PRCA Timed 8 places", [23, 20, 17, 14, 11, 8, 5, 2]),
+    ("PRCA One-head Timed 10 places", [17, 15, 13, 11, 10, 9, 8, 7, 6, 4]),
+    ("PRCA One-head Timed 12 places", [17, 15, 13, 11, 9, 8, 7, 6, 5, 4, 3, 2]),
+    ("PRCA One-head Timed 15 places", [15, 13, 12, 10, 9, 8, 7, 6, 5, 4, 3.5, 3, 2, 1.5, 1]),
+]
+
+# Which association's payout rules apply (Settings > Money). CPRA is the
+# default; PRCA changes a handful of rules -- see rulebook() callers.
+RULEBOOKS = {"cpra": "CPRA", "prca": "PRCA"}
+
+
+def rulebook():
+    """"cpra" (default) or "prca"."""
+    value = (database.get_setting("money_rulebook") or "").strip().lower()
+    return value if value in RULEBOOKS else "cpra"
+
+
+def rulebook_label():
+    return RULEBOOKS[rulebook()]
+
+
+def is_prca():
+    return rulebook() == "prca"
+
+
+def standard_paytables():
+    """The standard splits for the rulebook in use."""
+    return STANDARD_PAYTABLES_PRCA if is_prca() else STANDARD_PAYTABLES
+
+
+# PRCA R5.2.2.1 / R5.3.2.1.1 name these events for their own purse split.
+_ROPING_WORDS = ("team roping", "tie-down", "tie down", "tiedown", "calf roping", "steer wrestling", "steer roping")
+
+
+def roping_event(event):
+    """Team roping, tie-down roping, steer wrestling or steer roping (by
+    name) -- the events PRCA splits a purse differently for."""
+    name = (event["name"] or "").lower()
+    return any(w in name for w in _ROPING_WORDS) and "breakaway" not in name
+
+
+def bull_riding_event(event):
+    name = (event["name"] or "").lower()
+    return "bull riding" in name and not any(w in name for w in ("junior", "jr.", "youth", "mini"))
+
+
 def add_standard_paytables(conn):
-    """Adds any of the standard CPRA % paytables not already there (by
-    name). Returns how many were added."""
+    """Adds any of the rulebook's standard % paytables not already there
+    (by name). Returns how many were added."""
     have = {r[0] for r in conn.execute("SELECT name FROM paytables")}
     added = 0
-    for name, splits in STANDARD_PAYTABLES:
+    for name, splits in standard_paytables():
         if name in have:
             continue
         pid = conn.execute("INSERT INTO paytables (name, kind) VALUES (?, 'percent')", (name,)).lastrowid
@@ -156,14 +211,24 @@ def payout_setting(conn, event_id, round_number):
 
 # ---------------------------------------------------------------- purse split
 
-def split_shares(long_rounds, has_short_go):
+def split_shares(long_rounds, has_short_go, prca=False, roping=False):
     """CPRA IV.I / IV.F.3: how one purse divides between the long
     go-rounds and the average, as (shares per go-round, shares for the
     average, total shares). With a short go, its money comes off the top
-    first. One go-round with no short go has no average (IV.F.1.b)."""
+    first. One go-round with no short go has no average (IV.F.1.b).
+
+    PRCA (R5.2, R5.3) is the same except: two go-rounds and no finals pay
+    the average the same as a go-round (divide by 3) unless it's team
+    roping, tie-down, steer wrestling or steer roping (`roping`); and one
+    go-round with a finals pays those four events' average 1 1/2 times
+    the go-round (divide by 5)."""
     n = long_rounds
     if n < 1:
         return None
+    if prca and not has_short_go and n == 2 and not roping:
+        return 1, 1, 3              # PRCA R5.2.2
+    if prca and has_short_go and n == 1 and roping:
+        return 2, 3, 5              # PRCA R5.3.2.1.1
     if has_short_go:
         if n == 1:
             return 1, 1, 2          # IV.I.f: go-round and average the same
@@ -226,7 +291,7 @@ def purse_plan(conn, event):
     if base < 0:
         out["problems"].append("The short go money is more than the winning purse.")
         return out
-    shares = split_shares(len(long_rounds), sg is not None)
+    shares = split_shares(len(long_rounds), sg is not None, prca=is_prca(), roping=roping_event(event))
     if not shares:
         out["problems"].append("This event needs at least one go-round besides the short go.")
         return out
@@ -247,7 +312,7 @@ def purse_plan(conn, event):
             out["problems"].append(f"{label} uses a fixed $ paytable, so its share "
                                    f"({format_money(out['purses'][n])}) isn't used. Pick a % paytable.")
     if not avg_share and _raw_setting(conn, event["id"], AVERAGE):
-        out["problems"].append("With one go-round and no short go there's no average (CPRA IV.F.1.b), "
+        out["problems"].append("With one go-round and no short go there's no average (CPRA IV.F.1.b, PRCA R5.2.1), "
                                "so the whole purse goes to the go-round.")
     return out
 
@@ -312,7 +377,7 @@ def _round_ids(conn, event_id, numbers):
 
 # ---------------------------------------------------------------- splitting
 
-def split(rows, place_amounts, share_unclaimed=None):
+def split(rows, place_amounts, share_unclaimed=None, prca=None):
     """Money per entry line for ranked rows (from results.py, carrying
     `place` and `line`): tied contestants pool every paid place they cover
     and split it evenly. Returns {line: amount} for every line that wins
@@ -322,15 +387,19 @@ def split(rows, place_amounts, share_unclaimed=None):
     is on (default: the Settings switch), follow CPRA rules IV.I.j and
     IV.F.1.d-f: the leftover money is divided evenly among everyone who
     placed; if only two placed it goes 60% to 1st and 40% to 2nd; if only
-    one, they get it all. Ties pool their share of the leftover too."""
+    one, they get it all. Ties pool their share of the leftover too.
+    Under PRCA (R5.5.3, R5.6.5) the leftover is always divided evenly --
+    no 60/40."""
     if share_unclaimed is None:
         share_unclaimed = split_unclaimed()
+    if prca is None:
+        prca = is_prca()
     out = {}
     groups = {}
     for r in rows:
         groups.setdefault(r["place"], []).append(r)
     leftover = sum(place_amounts[len(rows):]) if share_unclaimed and rows else 0
-    if len(rows) == 2:
+    if len(rows) == 2 and not prca:
         weights = [0.6, 0.4]
     else:
         weights = [1 / len(rows)] * len(rows) if rows else []
@@ -357,8 +426,71 @@ def round_money(conn, event, round_number):
     rows = results.round_results(conn, event["id"], round_number, event["scoring_type"])
     move = short_go_transfer(conn, event)
     if move and move["active"] and move["round"] == int(round_number):
-        return split(rows, move["short_go_amounts"])
-    return split(rows, setting["amounts"])
+        place_amounts = move["short_go_amounts"]
+    else:
+        place_amounts = setting["amounts"]
+    place_amounts = small_field_amounts(conn, event, place_amounts)
+    if not rows:
+        return ground_money(conn, event, _round_ids(conn, event["id"], [round_number]), place_amounts)
+    return split(rows, place_amounts)
+
+
+# PRCA R5.4.3.1: fewer than four entered in an event pays fewer places.
+SMALL_FIELD_SPLITS = {1: [100], 2: [60, 40], 3: [50, 30, 20]}
+
+
+def entered_count(conn, event):
+    """How many entry lines (contestants, or teams) are entered in the
+    event, across all its rounds."""
+    return sum(1 for people in line_people(conn, event, named_only=True).values() if people)
+
+
+def small_field(conn, event):
+    """PRCA R5.4.3.1: the split used when fewer than four are entered in
+    the event, or None (CPRA, or four or more entered)."""
+    if not is_prca():
+        return None
+    return SMALL_FIELD_SPLITS.get(entered_count(conn, event))
+
+
+def small_field_amounts(conn, event, place_amounts):
+    """The same money re-divided by the small-field split when it
+    applies; otherwise place_amounts unchanged."""
+    splits = small_field(conn, event)
+    total = round(sum(place_amounts or []), 2)
+    if not splits or total <= 0:
+        return place_amounts
+    out = [round(total * p / 100.0, 2) for p in splits]
+    out[0] = round(out[0] + total - sum(out), 2)  # keep the pennies exact
+    return out
+
+
+def competed_lines(conn, event, round_ids):
+    """Entry lines that made a run / got on in these rounds (any final
+    result except a No Show)."""
+    if not round_ids:
+        return set()
+    lines = results.entry_lines(conn, event["id"])
+    marks = ",".join("?" * len(round_ids))
+    return {lines[r[0]] for r in conn.execute(
+        f"""SELECT e.id FROM entries e JOIN competitors c ON c.id = e.competitor_id
+            WHERE e.round_id IN ({marks}) AND TRIM(COALESCE(c.name, '')) != ''
+              AND COALESCE(e.status, 'pending') NOT IN ('pending', 'video_review', 'no_show', 're_ride')""",
+        list(round_ids))}
+
+
+def ground_money(conn, event, round_ids, place_amounts, exclude=()):
+    """PRCA R5.5.3 / R5.6.4: when nobody gets a score or time, the money
+    is divided evenly among everyone who competed -- except bull riding
+    (R5.5.3.1), where it's held over. CPRA holds it (IV.I.j.i): {}."""
+    if not is_prca() or bull_riding_event(event):
+        return {}
+    total = round(sum(place_amounts or []), 2)
+    lines = sorted(competed_lines(conn, event, round_ids) - set(exclude))
+    if total <= 0 or not lines:
+        return {}
+    each = round(total / len(lines), 2)
+    return {line: each for line in lines}
 
 
 def short_go_transfer(conn, event):
@@ -455,8 +587,13 @@ def average_money(conn, event, plan=None):
         rows = results.reassign_aggregate_places([dict(r) for r in rows if r["line"] not in out])
     move = short_go_transfer(conn, event)
     if move and move["active"]:
-        return split(rows, move["average_amounts"])  # unearned places went to the short go
-    return split(rows, plan["setting"]["amounts"])
+        place_amounts = move["average_amounts"]  # unearned places went to the short go
+    else:
+        place_amounts = plan["setting"]["amounts"]
+    place_amounts = small_field_amounts(conn, event, place_amounts)
+    if not rows:
+        return ground_money(conn, event, round_ids, place_amounts, exclude=out)
+    return split(rows, place_amounts)
 
 
 def turned_out_lines(conn, event_id, round_ids):
@@ -471,14 +608,16 @@ def turned_out_lines(conn, event_id, round_ids):
 
 # ---------------------------------------------------------------- people / totals
 
-def line_people(conn, event):
+def line_people(conn, event, named_only=False):
     """{line: [competitor ids who collect its money]} for every entry line
     in the event: the contestant, plus the partner on that entry for team
-    events (per man: header and heeler each get the full amount)."""
+    events (per man: header and heeler each get the full amount).
+    named_only skips blank rows."""
     rows = conn.execute(
         """SELECT e.competitor_id, e.entry_no, COALESCE(e.partner_id, c.partner_id) as partner_id
            FROM entries e JOIN rounds r ON r.id = e.round_id JOIN competitors c ON c.id = e.competitor_id
-           WHERE r.event_id = ?""", (event["id"],)).fetchall()
+           WHERE r.event_id = ?""" + (" AND TRIM(COALESCE(c.name, '')) != ''" if named_only else ""),
+        (event["id"],)).fetchall()
     out = {}
     for r in rows:
         line = results.line_key(r["competitor_id"], r["entry_no"], r["partner_id"], event["is_team"])
@@ -563,7 +702,7 @@ def event_money(conn, event):
 # event can be switched in or out on its Money page; until then it's
 # guessed from the event name.
 _AA_WORDS = ("saddle bronc", "bareback", "bull riding", "tie-down", "tie down", "tiedown", "calf roping",
-             "steer wrestling", "team roping")
+             "steer wrestling", "team roping", "steer roping")
 _AA_NOT = ("novice", "breakaway", "barrel", "steer riding", "junior", "jr.", "youth", "pony", "mini")
 ALL_AROUND_MIN_EVENTS = 2
 
@@ -595,6 +734,20 @@ def _competed(conn, event):
     return ids
 
 
+def _turned_out_people(conn, event):
+    """Competitor ids with a No Show (turned out) anywhere in this event,
+    header and heeler both for team roping."""
+    ids = set()
+    for r in conn.execute(
+        """SELECT e.competitor_id, COALESCE(e.partner_id, c.partner_id) as partner_id
+           FROM entries e JOIN rounds r ON r.id = e.round_id JOIN competitors c ON c.id = e.competitor_id
+           WHERE r.event_id = ? AND e.status = 'no_show'""", (event["id"],)):
+        ids.add(r["competitor_id"])
+        if event["is_team"] and r["partner_id"]:
+            ids.add(r["partner_id"])
+    return ids
+
+
 def all_around(conn):
     """The rodeo all-around: money won at this rodeo (round + average money,
     not starting earnings) across the events that count, for everyone who
@@ -605,6 +758,12 @@ def all_around(conn):
     won something are listed."""
     events = [e for e in conn.execute("SELECT * FROM events ORDER BY id") if counts_for_all_around(e)]
     people = {}
+    # PRCA R12.4.1 / B10.7.16: only those who compete on every head in
+    # every event entered qualify -- a turn-out anywhere rules them out.
+    ruled_out = set()
+    if is_prca():
+        for ev in events:
+            ruled_out |= _turned_out_people(conn, ev)
     for ev in events:
         m = event_money(conn, ev)
         won = {p["competitor_id"]: round(p["total"] - p["starting"], 2) for p in m["people"]}
@@ -613,7 +772,7 @@ def all_around(conn):
             p["events"].append((ev["id"], ev["name"], won.get(cid, 0.0)))
             p["total"] += won.get(cid, 0.0)
     eligible = {cid: p for cid, p in people.items()
-                if len(p["events"]) >= ALL_AROUND_MIN_EVENTS and p["total"] > 0.004}
+                if len(p["events"]) >= ALL_AROUND_MIN_EVENTS and p["total"] > 0.004 and cid not in ruled_out}
     rows = []
     if eligible:
         ph = ",".join("?" * len(eligible))

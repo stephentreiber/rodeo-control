@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>JudgeDesk</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<div id="connBar" class="conn-bar conn-offline">LAN: connecting…</div>
+
+<!-- ROLE SELECT -->
+<section id="screen-role" class="screen active">
+  <!-- Plain text title (the .app-title style). A rodeo's own logo can go
+       here instead: put the image in assets/ and swap this for
+       <img class="app-logo" src="assets/your-logo.png" alt="..." />. -->
+  <h1 class="app-title">JUDGEDESK</h1>
+  <p class="subtitle">Select this device's role</p>
+  <div class="role-grid">
+    <button class="role-btn" data-role="judge1">JUDGE 1</button>
+    <button class="role-btn" data-role="judge2">JUDGE 2</button>
+    <button class="role-btn" data-role="judge3">JUDGE 3</button>
+    <button class="role-btn" data-role="judge4">JUDGE 4</button>
+    <!-- Six viewer-only positions (Sept 1, 2026 — playtest
+         feedback): previously just Secretary/Production, which meant two
+         devices on the same viewer role silently stepped on each other.
+         All six behave identically (same display screen, same
+         permissions) — this is purely about giving each crew member a
+         unique slot, not differentiated duties. Keeping this simple per
+          no "already claimed" guard for now. -->
+    <button class="role-btn role-btn-alt" data-role="secretary">SECRETARY</button>
+    <button class="role-btn role-btn-alt role-btn-compact" data-role="production1">PRODUCTION 1</button>
+    <button class="role-btn role-btn-alt role-btn-compact" data-role="production2">PRODUCTION 2</button>
+    <button class="role-btn role-btn-alt role-btn-compact" data-role="announcer1">ANNOUNCER 1</button>
+    <button class="role-btn role-btn-alt role-btn-compact" data-role="announcer2">ANNOUNCER 2</button>
+    <button class="role-btn role-btn-alt" data-role="timers">TIMERS</button>
+  </div>
+  <!-- Admin is reachable two ways (Aug 12): a dedicated device can pick this
+       button directly (no judge/secretary/production role first) — for
+       something like an arena director's tablet that never scores anything
+       — or any role screen's RunWidget can be tapped to reach the same PIN
+       flow, returning to that exact role screen on Exit. -->
+  <button class="back-btn admin-entry-btn" id="dashboardAdminBtn">ADMIN</button>
+  <p class="app-byline">JudgeDesk</p>
+</section>
+
+<!-- ADMIN PIN -->
+<section id="screen-pin" class="screen">
+  <h2>Administrator PIN</h2>
+  <div id="pinDisplay" class="pin-display">
+    <span class="pin-dash" data-i="0"></span>
+    <span class="pin-dash" data-i="1"></span>
+    <span class="pin-dash" data-i="2"></span>
+    <span class="pin-dash" data-i="3"></span>
+  </div>
+  <div class="keypad">
+    <button class="key">1</button><button class="key">2</button><button class="key">3</button>
+    <button class="key">4</button><button class="key">5</button><button class="key">6</button>
+    <button class="key">7</button><button class="key">8</button><button class="key">9</button>
+    <button class="key key-clear" id="pinClear">CLR</button><button class="key">0</button><button class="key key-back" id="pinBack">⌫</button>
+  </div>
+  <p id="pinError" class="error-text"></p>
+  <button class="back-btn" id="pinCancelBtn">Cancel</button>
+</section>
+
+<!-- ADMIN PANEL -->
+<!-- Aug 12: restructured from a 2-step flow (Setup / Run) into a wizard —
+     one decision per screen, matching the brief's "large touch targets,
+     minimal user interaction" for a setup task that's rare enough per event
+     to spend screen-count on getting each value right rather than
+     optimizing for fewest taps. Landing separates "just checking on
+     devices" from "configuring a new event," which now only starts when
+     Admin deliberately taps START NEW EVENT.
+     Sept 1, 2026: added a Score Entry Mode screen between Event Type and
+     Number of Riders (roughstock events only — timed events skip straight
+     from Event Type to Riders since the full/split score choice doesn't
+     apply to them). -->
+<section id="screen-admin" class="screen">
+  <!-- SCREEN 1 — Landing: device status is the default thing Admin sees on
+       PIN entry; configuring anything is a deliberate next step, not mixed
+       into this screen. -->
+  <div id="adminStepLanding">
+    <div class="role-label role-label-hero">Admin</div>
+
+    <button class="opt-btn admin-start-run-btn" id="startNewEventBtn">START NEW EVENT</button>
+    <button class="opt-btn full-width-btn" id="pastEventsBtnLanding">PAST EVENTS</button>
+
+    <div class="admin-block">
+      <h3>Devices</h3>
+      <div id="rosterList" class="pairing-list"></div>
+      <button class="opt-btn" id="testConnBtn" style="margin-top: var(--space-2);">TEST NETWORK</button>
+    </div>
+
+    <button class="back-btn" id="adminExitBtn">EXIT</button>
+  </div>
+
+  <!-- Past Events (Oct 4, 2026): previous events' ride history,
+       archived by the server when a new event starts / END EVENT, and saved
+       to server/data/event-history.json so a restart doesn't lose it. -->
+  <div id="adminStepPastEvents" class="hidden">
+    <div class="role-label role-label-hero">Admin</div>
+    <div class="admin-block">
+      <h3>Past Events</h3>
+      <div id="pastEventsList" class="past-events-list"></div>
+    </div>
+    <button class="back-btn" id="pastEventsBackBtn">BACK</button>
+    <button class="back-btn" id="adminPastEventsExitBtn">EXIT</button>
+  </div>
+  <div id="adminStepPastEvent" class="hidden">
+    <div class="role-label role-label-hero">Admin</div>
+    <div class="admin-block">
+      <h3 id="pastEventTitle">—</h3>
+      <div class="past-event-meta" id="pastEventMeta"></div>
+      <div id="pastEventRides" class="history-list past-event-rides"></div>
+    </div>
+    <button class="back-btn" id="pastEventBackBtn">BACK</button>
+    <button class="back-btn" id="adminPastEventExitBtn">EXIT</button>
+  </div>
+
+  <!-- SCREEN 2 — Judge Mode. Never shows a pre-selected mode, same "make
+       Admin explicitly choose, never assume" rule as Event Type below —
+       tapping a mode commits it and advances immediately; a discrete
+       either/or choice doesn't need a separate Next button. -->
+  <div id="adminStepMode" class="hidden">
+    <div class="role-label role-label-hero">Admin</div>
+
+    <div class="admin-block">
+      <h3>Judge Mode</h3>
+      <div class="btn-row">
+        <button class="opt-btn" data-mode="2-judge">2 JUDGES</button>
+        <button class="opt-btn" data-mode="4-judge">4 JUDGES</button>
+      </div>
+    </div>
+
+    <button class="back-btn" id="adminModeBackBtn">BACK</button>
+    <button class="back-btn" id="adminModeExitBtn">EXIT</button>
+  </div>
+
+  <!-- SCREEN 3 — Event Type. Event families are never hardcoded here —
+       grouped by each config's own "category", the same field the judge
+       screen reads to pick roughstock vs. timed rules. Tapping an event
+       commits it and advances immediately, same pattern as Mode. Advances
+       to Score Entry Mode for roughstock events, straight to Riders for
+       timed events (Sept 1, 2026 — see buildEventButtons in app.js). -->
+  <div id="adminStepEvent" class="hidden">
+    <div class="role-label role-label-hero">Admin</div>
+
+    <div id="eventGroups"></div>
+
+    <button class="back-btn" id="adminEventBackBtn">BACK</button>
+    <button class="back-btn" id="adminEventExitBtn">EXIT</button>
+  </div>
+
+  <!-- SCREEN 3.5 — Score Entry Mode (Sept 1, 2026, roughstock only). Set
+       once per event by Admin, not a per-judge preference — keeps every
+       judge's data uniform for the event (see claude/chris-feedback-plan.md
+       item 1). Same "tap commits and advances" pattern as Judge Mode. -->
+  <div id="adminStepScoreMode" class="hidden">
+    <div class="role-label role-label-hero">Admin</div>
+
+    <div class="admin-block">
+      <h3>Score Entry Mode</h3>
+      <p class="score-mode-hint">Applies to every judge for this event.</p>
+      <div class="btn-row">
+        <button class="opt-btn" data-score-mode="total">FULL SCORE</button>
+        <button class="opt-btn" data-score-mode="split">RIDER + STOCK SCORE</button>
+      </div>
+    </div>
+
+    <button class="back-btn" id="adminScoreModeBackBtn">BACK</button>
+    <button class="back-btn" id="adminScoreModeExitBtn">EXIT</button>
+  </div>
+
+  <!-- SCREEN 4 — Number of Riders. Unlike Mode/Event, a stepper has no
+       natural single-tap "commit" moment, so this is the one wizard screen
+       with an explicit FINISH button. Reachable three ways: as the next
+       wizard step after Score Entry Mode (roughstock) or Event Type (timed)
+       — Back returns to whichever of those this event actually visited —
+       or as a shortcut from Screen 5's EDIT NUMBER OF RIDERS button (Back
+       returns straight to the run screen instead) — app.js tracks which via
+       ridersEditShortcut / lastPickedEventCategory. -->
+  <div id="adminStepRiders" class="hidden">
+    <div class="role-label role-label-hero">Admin</div>
+
+    <div class="admin-block">
+      <h3>Number of Riders</h3>
+      <div class="score-field">
+        <div class="stepper">
+          <button class="step-btn" id="ridersMinusBtn">−</button>
+          <div class="stepper-center">
+            <div class="score-value" id="ridersCountValue">20</div>
+          </div>
+          <button class="step-btn" id="ridersPlusBtn">+</button>
+        </div>
+      </div>
+    </div>
+
+    <button class="opt-btn full-width-btn" id="ridersFinishBtn">FINISH</button>
+    <button class="back-btn" id="adminRidersBackBtn">BACK</button>
+    <button class="back-btn" id="adminRidersExitBtn">EXIT</button>
+  </div>
+
+  <!-- SCREEN 5 — Run control: the screen Admin actually lives on for most of
+       the event. RunWidget (shared with Judge/Secretary/Production, see
+       styles.css) shows event + ride number + a WAITING/ACTIVE status —
+       here it's informational only (a plain div, not a button): tapping a
+       widget to reach Admin is a Judge/Secretary/Production shortcut, not
+       something Admin's own copy should do. End Event is the deliberate way
+       back to Landing; EDIT NUMBER OF RIDERS is the shortcut straight to
+       Screen 4 without re-walking Mode/Event Type. No contestant/stock
+       entry — the server just advances the sequence and assigns the next
+       ride number. -->
+  <div id="adminStepRun" class="hidden">
+    <div class="role-label role-label-hero">Admin</div>
+
+    <div class="run-widget" id="adminRunWidget">
+      <div class="run-widget-status" id="adminRunWidgetStatus">WAITING FOR ADMIN</div>
+      <div class="run-widget-event" id="adminRunEventLabel">—</div>
+      <div class="run-widget-number" id="adminRunNumberBig">RIDE 1</div>
+    </div>
+
+    <!-- Aug 13: deliberately NOT yellow like the widget above it — a yellow
+         button directly under a yellow "WAITING" widget read as one blob.
+         Same neutral treatment as FINISH on Screen 4 (.full-width-btn) so the
+         one bright color on this screen is reserved for the widget's own
+         status stripe. -->
+    <button class="opt-btn full-width-btn" id="setRunBtn">START NEXT RIDE</button>
+
+    <!-- Edit Number of Riders + End Event: paired 2-up (Aug 13) since
+         neither is the primary action on this screen — Edit first/left
+         (a routine correction), End Event second/right (two-tap guarded,
+         see app.js — ending an event is a real state change, not just
+         navigation, so a stray tap shouldn't be able to trigger it). -->
+    <div class="btn-row admin-run-actions">
+      <button class="back-btn" id="editRidersBtn">EDIT NUMBER OF RIDERS</button>
+      <button class="back-btn admin-end-event-btn" id="endEventBtn">END EVENT</button>
+    </div>
+
+    <!-- Ride History (Sept 1, 2026 — playtest feedback item 6): a
+         simple chronological list of past rides this event, full
+         judge-by-judge breakdown, so the information doesn't just
+         disappear once Admin advances past it. Scoped to the current
+         event, cleared on End Event / a new event, same as riderCount. -->
+    <div class="admin-block">
+      <h3>Ride History</h3>
+      <div id="historyList" class="history-list">
+        <div class="history-empty">No rides yet this event.</div>
+      </div>
+      <button class="opt-btn full-width-btn" id="pastEventsBtnRun" style="margin-top: var(--space-3);">PAST EVENTS</button>
+    </div>
+
+    <!-- Device status, mirrored from Screen 1 (Aug 12): once Admin is
+         running the event, going back to Landing just to check who's still
+         connected is a detour — this reads off the same live roster feed,
+         no separate Test Network action needed here since that's a Landing
+         setup task. -->
+    <div class="admin-block">
+      <h3>Devices</h3>
+      <div id="rosterListRunStep" class="pairing-list"></div>
+    </div>
+
+    <button class="back-btn" id="adminRunExitBtn">EXIT</button>
+  </div>
+</section>
+
+<!-- JUDGE SCREEN -->
+<section id="screen-judge" class="screen">
+  <!-- Aug 12: dropped the back-chevron/gear header row — RunWidget below is
+       now the tap target for Admin (same gesture on every screen), and
+       EXIT (bottom, past SUBMIT) is the way to change device role. -->
+  <div class="role-label role-label-hero" id="judgeRoleLabel">—</div>
+  <button class="run-widget" id="judgeRunWidget" aria-label="Admin">
+    <div class="run-widget-status" id="judgeRunWidgetStatus">WAITING FOR ADMIN</div>
+    <div class="run-widget-event" id="judgeEventLabel">—</div>
+    <div class="run-widget-number" id="judgeRunNumber">—</div>
+  </button>
+
+  <!-- Contextual admin action (Aug 20): lets this device advance the event
+       (or start one) without detouring through the full Admin panel — see
+       app.js performContextualAction/requestAdminAction. Label and action
+       both follow eventStarted; PIN entry is skipped if this device is
+       still within its trust window. -->
+  <!-- v10.2 (Oct 9, 2026): hidden on the Judge screen. Judges aren't
+       admins and never advance rides; removing it also pulls SUBMIT up the
+       screen. Admin is still reachable by tapping the widget above. -->
+  <button class="admin-quick-action-btn hidden" id="judgeAdminActionBtn">START EVENT</button>
+
+  <!-- Waiting card (Sept 30, 2026): shown INSTEAD of the scoring area
+       whenever this judge has nothing to score right now — no event yet, no
+       ride started yet, or this judge already submitted the live ride and is
+       waiting on Admin to start the next one.  seeing (and being able to
+       tap) the next ride's scoring while waiting was confusing. The EDIT
+       button only appears in the "already submitted" case, and only until
+       Admin advances. -->
+  <div id="judgeWaitingCard" class="judge-waiting-card hidden">
+    <div class="jw-submitted hidden" id="jwSubmitted">
+      <div class="jw-check">✔</div>
+      <div class="jw-submitted-title" id="jwSubmittedTitle">RIDE 1 SUBMITTED</div>
+      <div class="jw-submitted-value" id="jwSubmittedValue">38.0</div>
+    </div>
+    <div class="jw-message" id="jwMessage">Scoring opens when Admin starts the ride.</div>
+    <button class="opt-btn full-width-btn hidden" id="waitingEditBtn">EDIT MY SCORE</button>
+  </div>
+
+  <div id="judgeScoringArea">
+  <!-- Roughstock only: switch freely between timing the ride and scoring it.
+       Timed events skip these tabs entirely — both panes render at once. -->
+  <div id="judgeTabs" class="judge-tabs hidden">
+    <button class="judge-tab" id="tabScoreBtn" data-pane="score">SCORE</button>
+    <button class="judge-tab" id="tabTimerBtn" data-pane="timer">TIMER</button>
+  </div>
+
+  <div id="timerPane">
+    <div id="judgeStopwatchWrap" class="stopwatch-wrap">
+      <span class="sw-corner sw-corner-tl"></span>
+      <span class="sw-corner sw-corner-tr"></span>
+      <span class="sw-corner sw-corner-bl"></span>
+      <span class="sw-corner sw-corner-br"></span>
+      <div class="stopwatch-label" id="swLabel">TIME</div>
+      <div class="stopwatch-digits">
+        <div id="stopwatchGhost" class="stopwatch-ghost" aria-hidden="true">8.88</div>
+        <div id="stopwatchDisplay" class="stopwatch-live">0.00</div>
+      </div>
+      <div id="qualBanner" class="qual-banner hidden">✔ QUALIFIED — 8.00</div>
+      <div class="stopwatch-controls">
+        <button class="sw-btn sw-toggle" id="swToggle">START</button>
+        <button class="sw-btn sw-reset" id="swReset">RESET</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="scorePane">
+    <!-- The RunWidget up top already covers "is a run active / what ride
+         number" (Aug 12) — no separate banner needed here anymore, and it's
+         now visible on the Timer pane too, not just Score. -->
+    <div id="officialResultBanner" class="official-result-banner hidden"></div>
+
+    <!-- Split mode (Rider + Stock, 0-25 each) — unchanged from before Sept
+         1, 2026. Shown only when eventConfig.category === 'roughstock' AND
+         scoreMode === 'split'. -->
+    <div id="roughstockFields" class="score-fields hidden">
+      <div class="score-field" id="riderField">
+        <div class="stepper">
+          <button class="step-btn" data-field="riderScore" data-delta="-0.5">−</button>
+          <div class="stepper-center">
+            <div class="score-label" id="riderLabel">Rider Score</div>
+            <div class="score-value" id="riderValue">19.0</div>
+            <div class="score-locked-note hidden" id="riderNoScoreNote">NO SCORE</div>
+          </div>
+          <button class="step-btn" data-field="riderScore" data-delta="0.5">+</button>
+        </div>
+      </div>
+      <div class="score-field">
+        <div class="stepper">
+          <button class="step-btn" data-field="stockScore" data-delta="-0.5">−</button>
+          <div class="stepper-center">
+            <div class="score-label" id="stockLabel">Stock Score</div>
+            <div class="score-value" id="stockValue">19.0</div>
+          </div>
+          <button class="step-btn" data-field="stockScore" data-delta="0.5">+</button>
+        </div>
+      </div>
+      <div class="total-row">
+        <div class="total-label" id="totalLabel">Total</div>
+        <div class="total-value" id="totalValue">38.0</div>
+      </div>
+    </div>
+
+    <!-- Full-score mode (Sept 1, 2026): a single 0-50 stepper, starting at
+         38.0 — same feel as split mode's default sum. Shown only when
+         eventConfig.category === 'roughstock' AND scoreMode === 'total'. -->
+    <div id="totalScoreField" class="score-fields hidden">
+      <div class="score-field" id="fullTotalField">
+        <div class="stepper">
+          <button class="step-btn" data-field="totalScore" data-delta="-0.5">−</button>
+          <div class="stepper-center">
+            <div class="score-label">Total Score</div>
+            <div class="score-value" id="totalScoreValue">38.0</div>
+          </div>
+          <button class="step-btn" data-field="totalScore" data-delta="0.5">+</button>
+        </div>
+      </div>
+      <!-- Oct 4, 2026: NO SCORE in full-score mode swaps the 0-50 total for a
+           0-25 stock stepper — the rider gets 0, but stock awards still
+           need the animal's marks. -->
+      <div class="score-field hidden" id="noScoreStockField">
+        <div class="stepper">
+          <button class="step-btn" data-field="stockScore" data-delta="-0.5">−</button>
+          <div class="stepper-center">
+            <div class="score-label">Stock Score</div>
+            <div class="score-value" id="noScoreStockValue">19.0</div>
+          </div>
+          <button class="step-btn" data-field="stockScore" data-delta="0.5">+</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Timed events (Sept 1, 2026): no score card, no stopwatch — just the
+         event's own flag grid below plus a live-summed Total Penalty. -->
+    <div id="penaltyTotalRow" class="penalty-total-row hidden">
+      <div class="penalty-total-label" id="penaltyTotalLabel">Total Penalty</div>
+      <div class="penalty-total-value zero" id="penaltyTotalValue">+0</div>
+    </div>
+
+    <!-- Promoted flags: the event's primaryFlags (RE-RIDE/NO SCORE on roughstock,
+         NO TIME/RERUN on timed) are the calls that decide a run rather than adjust
+         it, so they're always on screen at one touch — never hidden behind a
+         disclosure. Config-driven (family.primaryFlags), same structure for every
+         event family. -->
+    <div id="primaryFlagGrid" class="flag-grid"></div>
+
+    <!-- + PENALTY and RESET RUN share one secondary-height row. + PENALTY expands
+         the event's remaining flags full-width beneath; its badge means "collapsed
+         never means hidden". RESET RUN is two-tap guarded (see app.js). -->
+    <div class="penalty-reset-row">
+      <button id="penaltyToggleBtn" class="penalty-disclosure-btn" aria-expanded="false">
+        <span id="penaltyToggleLabel">+ PENALTY</span>
+      </button>
+      <button id="resetRunBtn" class="reset-btn">RESET RUN</button>
+    </div>
+    <div id="penaltyPanel" class="penalty-panel hidden">
+      <div id="flagGrid" class="flag-grid"></div>
+    </div>
+
+    <button class="submit-btn" id="submitBtn" disabled>SUBMIT</button>
+    <div id="submittedBanner" class="submitted-banner hidden">✔ SUBMITTED</div>
+  </div>
+  </div><!-- /judgeScoringArea -->
+
+  <button class="back-btn" data-back="screen-role">EXIT</button>
+</section>
+
+<!-- SUBMITTED: shown right after a judge submits. EDIT SCORE reopens this
+     same run's score screen with nothing reset, so a mis-tap can be
+     corrected and resubmitted. CONTINUE (Aug 12, was NEXT RIDER) just
+     dismisses back to the score screen — which shows the small ✔ SUBMITTED
+     indicator in place of the submit button, and now flips its RunWidget to
+     the orange "queued, waiting for Admin" state instead of staying green. -->
+<section id="screen-submitted" class="screen">
+  <div class="submitted-hero">
+    <div class="submitted-check" id="submittedCheck">✔</div>
+    <div class="submitted-title" id="submittedTitle">Submitted</div>
+    <div class="submitted-summary" id="submittedSummary">38.0</div>
+    <!-- v10.2: rider/stock split under the total (split mode only). -->
+    <div class="submitted-breakdown hidden" id="submittedBreakdown"></div>
+    <!-- Sept 30, 2026: only shown if the server hasn't confirmed receipt
+         (device lost Wi-Fi) — the score is queued on this device and sends
+         itself on reconnect; flips to the normal ✔ Submitted when it does. -->
+    <div class="submitted-note hidden" id="submittedNote">Saved on this device — it will send automatically when the connection is back.</div>
+  </div>
+  <button class="opt-btn" id="editScoreBtn">EDIT SCORE</button>
+  <button class="submit-btn" id="nextRiderBtn">CONTINUE</button>
+</section>
+
+<!-- SECRETARY / PRODUCTION / ANNOUNCER / TIMERS DISPLAY -->
+<section id="screen-display" class="screen">
+  <!-- Aug 12: replaced the shared RunWidget with a ride-slot pager, scoped
+       to the six viewer roles only (Judge and Admin are unchanged). Browses
+       any ride 1..riderCount, not just the live current one — WAITING
+       (yellow, hasn't happened yet) / ACTIVE (green, the real currentRun) /
+       SCORED (green, same color as ACTIVE, different label — a past ride
+       is done). Only the ACTIVE slot shows real judge scores below; past
+       and future slots are status-only cards, on purpose — Secretary
+       already transcribes each score into the official scoring system live,
+       so re-surfacing old numbers here isn't needed, just "is it done."
+       Tapping the card itself (not the prev/next arrows) still reaches
+       Admin, same gesture as every other screen's widget. -->
+  <div class="role-label role-label-hero" id="dispRoleLabel">—</div>
+  <div class="slot-pager">
+    <button class="slot-nav-btn" id="slotPrevBtn" aria-label="Previous ride">‹</button>
+    <button class="ride-slot-widget" id="rideSlotWidget" aria-label="Admin">
+      <div class="ride-slot-status" id="rideSlotStatus">WAITING FOR ADMIN</div>
+      <div class="ride-slot-event" id="rideSlotEvent">—</div>
+      <div class="ride-slot-number" id="rideSlotNumber">RIDE 1</div>
+    </button>
+    <button class="slot-nav-btn" id="slotNextBtn" aria-label="Next ride">›</button>
+  </div>
+
+  <!-- Contextual admin action (Aug 20): same component and behavior as the
+       Judge screen's version above — see app.js. -->
+  <button class="admin-quick-action-btn" id="dispAdminActionBtn">START EVENT</button>
+
+  <div id="dispActiveBreakdown">
+    <div id="officialTotal" class="official-total"></div>
+    <div class="breakdown-label">Breakdown</div>
+    <div id="judgeTable" class="judge-table"></div>
+  </div>
+
+  <!-- Past ride (Sept 30, 2026): shown instead of the live breakdown when a
+       viewer pages back to an earlier ride. Filled from rideHistory — judges
+       never receive that data (blind judging). -->
+  <div id="dispPastBreakdown" class="past-breakdown hidden">
+    <div class="past-ride-label" id="pastRideLabel">PAST RIDE</div>
+    <div id="pastOfficialTotal" class="official-total"></div>
+    <div class="breakdown-label">Breakdown</div>
+    <div id="pastJudgeTable" class="judge-table"></div>
+  </div>
+
+  <button class="back-btn" data-back="screen-role">EXIT</button>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>

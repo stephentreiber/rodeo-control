@@ -425,3 +425,94 @@ class LeaderboardXmlMoneyTest(MoneyBase):
             self.assertIsNotNone(root.find("money_1"))
             self.assertEqual({e.findtext("money") for e in root.findall("entry")}, {""})
             self.assertEqual({e.findtext("total_money") for e in root.findall("entry")}, {""})
+
+
+class PrcaRulesTest(MoneyBase):
+    """Settings > Money > Payout rules: PRCA."""
+    def setUp(self):
+        super().setUp()
+        self.book("prca")
+
+    def book(self, value):
+        self.conn.commit()  # set_setting writes on its own connection
+        database.set_setting("money_rulebook", value)
+
+    def test_default_is_cpra(self):
+        self.book("")
+        self.assertEqual(money.rulebook(), "cpra")
+        self.assertEqual(money.split([{"line": 1, "place": 1}, {"line": 2, "place": 2}], [400, 300, 200, 100], True),
+                         {1: 580, 2: 420})
+
+    def test_unclaimed_split_evenly_no_60_40(self):
+        rows = [{"line": 1, "place": 1}, {"line": 2, "place": 2}]
+        self.assertEqual(money.split(rows, [400, 300, 200, 100], True), {1: 550, 2: 450})  # R5.5.3
+
+    def test_split_shares(self):
+        self.assertEqual(money.split_shares(2, False, prca=True), (1, 1, 3))              # R5.2.2
+        self.assertEqual(money.split_shares(2, False, prca=True, roping=True), (2, 3, 7))  # R5.2.2.1
+        self.assertEqual(money.split_shares(1, True, prca=True), (1, 1, 2))               # R5.3.2.1
+        self.assertEqual(money.split_shares(1, True, prca=True, roping=True), (2, 3, 5))   # R5.3.2.1.1
+        self.assertEqual(money.split_shares(3, False, prca=True), (2, 3, 9))              # same as CPRA
+        eid, r = self.event(rounds=2, name="Saddle Bronc Riding")
+        pct = self.table([40, 30, 20, 10], kind="percent")
+        for n in (1, 2, money.AVERAGE):
+            self.assign(eid, n, pct)
+        self.conn.execute("UPDATE events SET purse_split = 1, winning_purse = 9000 WHERE id = ?", (eid,))
+        self.assertEqual(money.purse_plan(self.conn, self.ev(eid))["purses"], {1: 3000, 2: 3000, money.AVERAGE: 3000})
+
+    def test_fewer_than_four_entered(self):
+        eid, r = self.event(rounds=1)
+        self.assign(eid, 1, self.table([400, 300, 200, 100]))
+        a, b, c = (self.comp(n) for n in "ABC")
+        for cid, v in ((a, 80), (b, 75), (c, 70)):
+            self.add_run(r[1], cid, v)
+        self.assertEqual(money.small_field(self.conn, self.ev(eid)), [50, 30, 20])   # R5.4.3.1
+        self.assertEqual(money.round_money(self.conn, self.ev(eid), 1), {L(a): 500, L(b): 300, L(c): 200})
+        self.conn.execute("DELETE FROM entries WHERE competitor_id = ?", (c,))
+        self.assertEqual(money.round_money(self.conn, self.ev(eid), 1), {L(a): 600, L(b): 400})
+        d, e = self.comp("D"), self.comp("E")
+        self.add_run(r[1], d, None, "buck_off")
+        self.add_run(r[1], e, None, "buck_off")
+        self.assertIsNone(money.small_field(self.conn, self.ev(eid)))
+        self.book("cpra")
+        self.assertIsNone(money.small_field(self.conn, self.ev(eid)))
+
+    def test_ground_money_when_nobody_qualifies(self):
+        eid, r = self.event("timed", rounds=1, name="Tie-Down Roping")
+        self.assign(eid, 1, self.table([400, 300, 200, 100]))
+        cs = [self.comp(n) for n in "ABCDE"]
+        for cid in cs[:4]:
+            self.add_run(r[1], cid, None, "no_time")
+        self.add_run(r[1], cs[4], None, "no_show")   # turned out: didn't compete
+        self.assertEqual(money.round_money(self.conn, self.ev(eid), 1), {L(c): 250 for c in cs[:4]})  # R5.5.3
+        # Bull riding holds it (R5.5.3.1); CPRA holds it too.
+        self.conn.execute("UPDATE events SET name = 'Bull Riding' WHERE id = ?", (eid,))
+        self.assertEqual(money.round_money(self.conn, self.ev(eid), 1), {})
+        self.conn.execute("UPDATE events SET name = 'Tie-Down Roping' WHERE id = ?", (eid,))
+        self.book("cpra")
+        self.assertEqual(money.round_money(self.conn, self.ev(eid), 1), {})
+
+    def test_all_around_needs_every_head(self):
+        sb, rs = self.event(rounds=2, name="Saddle Bronc Riding")
+        sw, rw = self.event("timed", rounds=2, name="Steer Wrestling")
+        self.assign(sb, 1, self.table([1000]))
+        self.assign(sw, 1, self.table([1000]))
+        x, y = self.comp("X"), self.comp("Y")
+        for cid in (x, y):
+            self.add_run(rs[1], cid, 80 if cid == x else 70)
+            self.add_run(rw[1], cid, 4.0 if cid == y else 5.0)
+            self.add_run(rs[2], cid, 75)
+            self.add_run(rw[2], cid, 5.0)
+        self.assertEqual({r["name"] for r in money.all_around(self.conn)["rows"]}, {"X", "Y"})
+        self.conn.execute("UPDATE entries SET status = 'no_show', score_value = NULL WHERE competitor_id = ? AND round_id = ?",
+                          (x, rw[2]))
+        self.assertEqual([r["name"] for r in money.all_around(self.conn)["rows"]], ["Y"])
+        self.book("cpra")
+        self.assertEqual({r["name"] for r in money.all_around(self.conn)["rows"]}, {"X", "Y"})
+
+    def test_standard_paytables(self):
+        self.assertEqual(money.add_standard_paytables(self.conn), len(money.STANDARD_PAYTABLES_PRCA))
+        names = {r[0] for r in self.conn.execute("SELECT name FROM paytables")}
+        self.assertIn("PRCA Riding 8 places", names)
+        for _, splits in money.STANDARD_PAYTABLES_PRCA:
+            self.assertAlmostEqual(sum(splits), 100)

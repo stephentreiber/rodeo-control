@@ -77,12 +77,46 @@
     board on the leaderboards, money on the Announcer Screen and Who's Up, the scoring report's money columns, and
     the money XML files. Set up <a href="{{ url_for('paytables_page') }}">paytables</a> first, then pick what each
     round pays on each event's Money page. When off, the money XML files still exist with every field blank.</p>
+    <label>Payout rules
+      <select name="money_rulebook">
+        <option value="cpra" {{ 'selected' if money_rulebook == 'cpra' }}>CPRA (default)</option>
+        <option value="prca" {{ 'selected' if money_rulebook == 'prca' }}>PRCA</option>
+      </select>
+    </label>
+    <p class="settings-hint">Which association's payout rules the money follows. PRCA differs from CPRA in a few
+    places: unclaimed places are always split evenly (no 60/40); an event with fewer than four entered pays
+    50/30/20, 60/40 or 100% in each go-round and the average; if nobody scores or makes a time, the money is split
+    evenly among everyone who competed (except bull riding, which pays nothing); a winning purse split is a little
+    different for two go-rounds, and for one go-round with a short go; and nobody who turned out in a counting event
+    can win the all-around. "+ Add standard splits" on the Paytables page adds that rulebook's splits.</p>
     <label><input type="checkbox" name="money_split_unclaimed" value="1" {{ 'checked' if money_split_unclaimed }}
            style="width:auto; margin-right:6px;"> Split unclaimed places among those who placed</label>
     <p class="settings-hint">When fewer contestants place than a paytable pays, the leftover money is divided evenly
-    among those who did (two placed: 60% to first, 40% to second; one placed: all of it), as in the CPRA rulebook.
+    among those who did (CPRA: two placed get 60% to first, 40% to second; one placed: all of it).
     Turn off to leave unclaimed places unpaid. The average never pays anyone who turned out (No Show) in a round
     it covers.</p>
+  </div>
+
+  <div class="settings-section">
+    <h2>JudgeDesk</h2>
+    <label>Admin PIN
+      <input type="text" name="judgedesk_admin_pin" value="{{ judgedesk_admin_pin }}" inputmode="numeric"
+             pattern="[0-9]{4}" maxlength="4" style="width:6em;" autocomplete="off">
+    </label>
+    <p class="settings-hint">Four digits. JudgeDesk asks for it before opening Admin or advancing rides from any seat
+    other than Admin. Default 1234. Judges, viewers and admin open <strong>{{ judgedesk_url or 'this computer\'s address:5000/judgedesk/' }}</strong>
+    on the event Wi-Fi.</p>
+  </div>
+
+  <div class="settings-section">
+    <h2>Library</h2>
+    <label>Season started on
+      <input type="date" name="season_start" value="{{ season_start }}" style="width:auto;">
+    </label>
+    <p class="settings-hint">The season starts when the CFR ends. Season stats for contestants and stock in the
+    <a href="{{ url_for('library_page') }}">library</a> count from this date; career stats count everything. It's kept
+    in the library, so it carries over to every new rodeo.{% if not season_start %} No season set yet, so only career
+    stats show.{% endif %}</p>
   </div>
 
   <div class="settings-section">

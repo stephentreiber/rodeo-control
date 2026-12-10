@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="{{ url_for('library_stock_page') }}">← Library: stock</a></p>
+<h1>{{ label }}</h1>
+{% if contractor_name %}<p class="settings-hint">{{ contractor_name }}</p>{% endif %}
+
+<p class="library-incomplete">Only outs recorded here count, so this is <strong>not a complete record</strong>
+(from {{ stats.career.rodeos }} rodeo{{ 's' if stats.career.rodeos != 1 }} on record).</p>
+
+<div class="library-stat-cards">
+  {% for title, st in [('Career', stats.career), ('Season' ~ (' (since ' ~ season ~ ')' if season else ''), stats.season)] %}
+  <div class="library-stat-card">
+    <h3>{{ title }}</h3>
+    {% if st is none %}<p class="settings-hint">Set the season start in Settings → Library.</p>
+    {% elif not st.outs %}<p class="settings-hint">No outs on record.</p>
+    {% else %}
+    <p><strong>{{ st.buckoff_pct }}%</strong> buck-offs ({{ st.buckoffs }} of {{ st.outs }} out{{ 's' if st.outs != 1 }})</p>
+    <p><strong>{{ '%.2f'|format(st.avg_mark) if st.avg_mark is not none else '—' }}</strong> average stock score
+      {% if st.marked != st.outs %}<span class="settings-hint">({{ st.marked }} of {{ st.outs }} outs had judge marks)</span>{% endif %}</p>
+    <p class="settings-hint">{{ st.rodeos }} rodeo{{ 's' if st.rodeos != 1 }}</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+<h2>Outs ({{ outs|length }})</h2>
+{% if outs %}
+<table class="list">
+  <tr><th>Date</th><th>Rodeo</th><th>Event</th><th>Rider</th><th>Outcome</th><th>Stock score</th><th>Ride score</th></tr>
+  {% for o in outs %}
+  <tr><td>{{ o.out_date }}</td><td>{{ o.rodeo }}</td><td>{{ o.event }}</td><td>{{ o.rider }}</td>
+      <td>{{ outcomes.get(o.outcome, o.outcome) }}</td>
+      <td>{{ '%.2f'|format(o.stock_mark) if o.stock_mark is not none else '—' }}</td>
+      <td>{{ '%.2f'|format(o.ride_score) if o.ride_score is not none else '' }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="settings-hint">None yet. Rides scored in Rodeo Control are recorded from the Library page.</p>
+{% endif %}
+
+<h2>Edit</h2>
+<form method="post" action="{{ url_for('library_stock_edit', sid=animal.id) }}" class="card-form library-row-single"
+      id="stock-edit" data-contractor="{{ animal.contractor }}" data-brand="{{ animal.brand }}" data-name="{{ animal.name }}"
+      data-fields="contractor brand name" data-label="{{ label }}">
+  <div class="grid">
+    <label>Contractor code <input name="contractor" value="{{ animal.contractor }}"></label>
+    <label>Brand <input name="brand" value="{{ animal.brand }}"></label>
+    <label>Name <input name="name" value="{{ animal.name }}"></label>
+  </div>
+  <button type="submit" class="library-save" hidden>Save</button>
+  <button type="submit" name="delete" value="1" class="danger">Delete (and its outs)</button>
+</form>
+
+{% if others %}
+<h2>Merge</h2>
+<form method="post" action="{{ url_for('library_stock_edit', sid=animal.id) }}" class="card-form" id="merge-form">
+  <p class="settings-hint">If this and another record are the same animal, merge this one into the other: its outs move
+  over and this record is removed.</p>
+  <label>Merge into
+    <select name="merge_into" required>
+      <option value="">Choose…</option>
+      {% for oid, olabel in others %}<option value="{{ oid }}">{{ olabel }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Merge</button>
+</form>
+{% endif %}
+
+<script src="{{ url_for('static', filename='library.js') }}"></script>
+<script>
+document.getElementById('merge-form')?.addEventListener('submit', ev => {
+  const sel = ev.target.merge_into;
+  if (!confirm('Merge ' + {{ label|tojson }} + ' into ' + sel.options[sel.selectedIndex].text + '? Its outs move over and this record is removed.')) ev.preventDefault();
+});
+</script>
+{% endblock %}

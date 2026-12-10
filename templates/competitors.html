@@ -4,11 +4,11 @@
 
 <form method="post" class="card-form">
   <div class="grid">
-    <label>Name <input name="name" required></label>
+    <label>Name <input name="name" required {{ 'autofocus' if request.args.get('added') }}></label>
     <label>Hometown <input name="hometown"></label>
-    <label>Sponsor <input name="sponsor"></label>
-    <label>Partner (team events) <input name="partner"></label>
     <label>Draw Animal / Stock <input name="draw_animal"></label>
+    <label>Partner (team events) <input name="partner"></label>
+    <label>Sponsor <input name="sponsor"></label>
     <label>Notes <input name="notes"></label>
   </div>
   <button type="submit">Add Competitor</button>

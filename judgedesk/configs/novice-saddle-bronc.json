@@ -1,0 +1,75 @@
+{
+  "id": "novice-saddle-bronc",
+  "label": "Novice Saddle Bronc",
+  "category": "roughstock",
+  "scoring": {
+    "method": "sum",
+    "fields": [
+      {
+        "id": "riderScore",
+        "label": "Rider Score",
+        "min": 0,
+        "max": 25,
+        "step": 0.5
+      },
+      {
+        "id": "stockScore",
+        "label": "Stock Score",
+        "min": 0,
+        "max": 25,
+        "step": 0.5
+      }
+    ],
+    "totalLabel": "Total"
+  },
+  "stopwatch": {
+    "enabled": true,
+    "mode": "qualification",
+    "qualificationSeconds": 8,
+    "label": "Ride Time"
+  },
+  "flags": [
+    {
+      "id": "reride",
+      "label": "RE-RIDE"
+    },
+    {
+      "id": "noscore",
+      "label": "NO SCORE"
+    },
+    {
+      "id": "markout",
+      "label": "MARK OUT"
+    },
+    {
+      "id": "slap",
+      "label": "SLAP"
+    },
+    {
+      "id": "doublegrab",
+      "label": "DOUBLE GRAB"
+    },
+    {
+      "id": "animalfoul",
+      "label": "ANIMAL FOUL"
+    },
+    {
+      "id": "stockfall",
+      "label": "STOCK FALL"
+    }
+  ],
+  "overrides": {
+    "reride": "RE-RIDE",
+    "noscore": "NO SCORE"
+  },
+  "primaryFlags": [
+    "reride",
+    "noscore"
+  ],
+  "scoreVisibleOverrides": [
+    "reride"
+  ],
+  "stockOnlyOverrides": [
+    "noscore"
+  ]
+}

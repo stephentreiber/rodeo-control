@@ -18,6 +18,11 @@
   <a href="{{ url_for('leaderboards', eid=event.id) }}">Leaderboards</a> ·
   <a href="{{ url_for('paytables_page') }}">Manage paytables</a>
 </p>
+{% if small_field %}
+<p class="paytable-warn">Only {{ entered }} {{ 'team' if event.is_team else 'contestant' }}{{ 's' if entered != 1 }} entered, so
+each go-round and the average pay {{ small_field|length }} place{{ 's' if small_field|length != 1 }}
+({{ small_field|join('/') }}%) of the money their paytable pays (PRCA rule R5.4.3.1).</p>
+{% endif %}
 
 {% if not money_on %}
 <p class="money-off-note">Money is turned <strong>off</strong> in <a href="{{ url_for('settings') }}">Settings</a>.
@@ -135,14 +140,15 @@ then come back here to choose what each round pays.</p>
 
   <h3 class="money-subhead">One winning purse</h3>
   <label class="all-around-toggle"><input type="checkbox" name="purse_split" value="1" {{ 'checked' if purse_split }}
-         style="width:auto; margin-right:6px;"> Split one winning purse between the go-rounds and the average (CPRA rule IV.I)</label>
+         style="width:auto; margin-right:6px;"> Split one winning purse between the go-rounds and the average ({{ money_rulebook_label }} rule {{ 'R5.2 / R5.3' if money_rulebook == 'prca' else 'IV.I' }})</label>
   <label class="average-pays">Winning purse
     <span class="payout-purse-wrap">$<input type="text" inputmode="decimal" name="winning_purse" class="payout-purse"
       value="{{ winning_purse|purse_value }}" placeholder="from the secretary"></span>
   </label>
   <p class="settings-hint">Enter the winning purse from the secretary{{ ' (for the team; it\'s halved, since money here is per man)' if event.is_team }}.
   The short go's money (what its own paytable pays) comes off the top, and the rest is divided by the rulebook:
-  e.g. two go-rounds and an average: ÷ 7, each go-round gets 2 parts and the average 3. Go-rounds and the average
+  e.g. two go-rounds and an average: ÷ 7, each go-round gets 2 parts and the average 3{% if money_rulebook == 'prca' %}
+  (PRCA: ÷ 3, all equal, except team roping, tie-down roping, steer wrestling and steer roping){% endif %}. Go-rounds and the average
   then use their share as the purse for their % paytable, so you still choose how many places pay.
   Save to recalculate.</p>
   {% if purse_split %}
@@ -160,8 +166,9 @@ then come back here to choose what each round pays.</p>
   <label class="all-around-toggle"><input type="checkbox" name="all_around" value="1" {{ 'checked' if counts_all_around }}
          style="width:auto; margin-right:6px;"> Counts toward the <a href="{{ url_for('all_around_page') }}">all-around</a></label>
   <p class="settings-hint">The rodeo all-around goes to whoever wins the most money and competed in two or more
-  counting events. CPRA counts saddle bronc, bareback, bull riding, tie-down roping, steer wrestling and team roping;
-  not barrel racing, breakaway, novice or steer riding.{% if counts_all_around_guess %} Ticked from the event's name
+  counting events. {{ money_rulebook_label }} counts saddle bronc, bareback, bull riding, tie-down roping, steer wrestling and
+  team roping{{ ' (and steer roping)' if money_rulebook == 'prca' }}; not barrel racing, breakaway, novice or steer riding.{% if money_rulebook == 'prca' %}
+  Under PRCA rules, anyone who turned out (No Show) in any counting event isn't eligible.{% endif %}{% if counts_all_around_guess %} Ticked from the event's name
   until you save this page.{% endif %}</p>
 
   <button type="submit">Save what {{ event.name }} pays</button>

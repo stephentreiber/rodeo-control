@@ -21,9 +21,35 @@ import importer
 import scoring
 import scoring_report
 import updater
+import library
+import judgedesk_server
+try:  # JudgeDesk's WebSocket needs flask-sock; an update can arrive before install has been rerun
+    from flask_sock import Sock
+except ImportError:
+    Sock = None
+import custom_fields
 
 app = Flask(__name__)
 app.secret_key = "rodeo-local-app-secret"
+
+# JudgeDesk (see judgedesk_server.py): the judging app's browser screens at
+# /judgedesk/ and its WebSocket at /ws.
+# If flask-sock isn't installed yet, Rodeo Control still runs and
+# /judgedesk explains how to install it.
+if Sock is not None:
+    judgedesk = judgedesk_server.register(
+        app, Sock(app),
+        lambda: (get_setting("judgedesk_admin_pin", "") or "").strip() or judgedesk_server.DEFAULT_ADMIN_PIN)
+else:
+    judgedesk = None
+
+    @app.route("/judgedesk")
+    @app.route("/judgedesk/")
+    @app.route("/judgedesk/<path:path>")
+    def judgedesk_missing(path=""):
+        return ("<h1>JudgeDesk needs one more package</h1><p>Close Rodeo Control, run <b>install.bat</b> "
+                "(Windows) or <b>./install.sh</b> (Mac/Linux) again, then start Rodeo Control. That installs "
+                "flask-sock, which JudgeDesk uses to talk to judges' phones.</p>"), 503
 app.jinja_env.globals["is_timed"] = scoring.is_timed
 app.jinja_env.globals["scoring_short_label"] = scoring.short_label
 app.jinja_env.globals["SCORING_TYPES"] = scoring.SCORING_TYPES
@@ -46,7 +72,7 @@ os.makedirs(SAVED_RODEOS_DIR, exist_ok=True)
 # Announcer Screen are separate devices with no way to answer "new or
 # continue", and blocking them would break live scoring the moment
 # someone opens the judge link before the scorekeeper has picked.
-_STARTUP_EXEMPT_PREFIXES = ("/judge", "/announcer", "/static", "/start")
+_STARTUP_EXEMPT_PREFIXES = ("/judge", "/announcer", "/static", "/start", "/ws")  # /judge covers /judgedesk
 
 
 @app.before_request
@@ -171,6 +197,8 @@ def inject_globals():
         "enable_video_review": _video_review_enabled(),
         "money_enabled": money.enabled(),
         "money_split_unclaimed": money.split_unclaimed(),
+        "money_rulebook": money.rulebook(),
+        "money_rulebook_label": money.rulebook_label(),
         "theme_preset_key": theme_key,
         "theme_primary": theme["primary"],
         "theme_accent": theme["accent"],
@@ -277,6 +305,322 @@ def _try_link_partner(conn, competitor_id):
         conn.execute("UPDATE competitors SET partner_id = ? WHERE id = ?", (competitor_id, match["id"]))
 
 
+# ---------------------------------------------------------------- library
+
+@app.route("/custom-fields", methods=["GET", "POST"])
+def custom_fields_page():
+    """Manage -> Custom Fields: the custom_a / custom_b leaderboard
+    templates (see custom_fields.py), rodeo-wide and per event."""
+    conn = get_conn()
+    if request.method == "POST":
+        for key in ("custom_a", "custom_b"):
+            set_setting(key, request.form.get(key, "").strip())
+        for ev in conn.execute("SELECT id FROM events").fetchall():
+            for key in ("custom_a", "custom_b"):
+                own = request.form.get(f"own_{key}__{ev['id']}")
+                value = request.form.get(f"{key}__{ev['id']}", "").strip() if own else None
+                conn.execute(f"UPDATE events SET {key} = ? WHERE id = ?", (value, ev["id"]))
+        conn.commit()
+        conn.close()
+        xml_export.export_all()
+        flash("Custom fields saved.", "success")
+        return redirect(url_for("custom_fields_page"))
+    events = conn.execute("SELECT * FROM events ORDER BY position, created_at").fetchall()
+    conn.close()
+    live = get_setting("live_event_id")
+    chips = [{"key": k, "label": lab, "title": t} for k, (lab, t) in custom_fields.CHIPS.items()]
+    return render_template("custom_fields.html", events=events, chips=chips,
+                           custom_a=get_setting("custom_a", ""), custom_b=get_setting("custom_b", ""),
+                           preview_event=int(live) if str(live).isdigit() else (events[0]["id"] if events else None))
+
+
+@app.route("/custom-fields/preview", methods=["POST"])
+def custom_fields_preview():
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify(xml_export.preview_custom(data.get("event_id"), data.get("template", "")))
+    except Exception as e:
+        return jsonify({"round": [], "aggregate": [], "round_label": "", "error": str(e)})
+
+
+@app.route("/library")
+def library_page():
+    """Manage -> Library: updates waiting from this rodeo, plus the
+    library itself (search, edit, delete, add)."""
+    rodeo = get_conn()
+    lib = library.get_conn()
+    pending = library.pending_updates(rodeo, lib)
+    stock_pending = library.pending_stock(rodeo, lib)
+    results_pending = library.pending_results(rodeo, lib)
+    people = library.people(lib)
+    rodeo.close()
+    lib.close()
+    return render_template("library.html", pending=pending, people=people, stock_pending=stock_pending,
+                           results_pending=results_pending,
+                           safe_to_add=sum(1 for n in pending["new"] if not n["close"] and not n["close_new"]),
+                           safe_stock=sum(1 for n in stock_pending["new"] if not n["close"]))
+
+
+@app.route("/library/apply", methods=["POST"])
+def library_apply():
+    """One approval from the Library updates list (see library.py)."""
+    action = request.form.get("action", "")
+    cid = request.form.get("competitor_id", type=int)
+    pid = request.form.get("person_id", type=int)
+    field = request.form.get("field", "")
+    rodeo = get_conn()
+    lib = library.get_conn()
+    pending = library.pending_updates(rodeo, lib)
+    rodeo_changed = False
+    msg = None
+    if action == "add_all":
+        added = 0
+        for n in pending["new"]:
+            if not n["close"] and not n["close_new"] and library.add_person(lib, n["name"], n["hometown"], n["sponsor"]):
+                added += 1
+        msg = f"Added {added} to the library."
+    elif action == "add":
+        n = next((n for n in pending["new"] if n["competitor_id"] == cid), None)
+        if n and library.add_person(lib, n["name"], n["hometown"], n["sponsor"]):
+            msg = f"Added {n['name']} to the library."
+    elif action == "link":
+        # A likely typo: give this rodeo's contestant the library's spelling
+        # (and any hometown / sponsor they're missing).
+        person = lib.execute("SELECT * FROM people WHERE id = ?", (pid,)).fetchone()
+        comp = rodeo.execute("SELECT * FROM competitors WHERE id = ?", (cid,)).fetchone()
+        if person and comp:
+            clash = rodeo.execute("SELECT id FROM competitors WHERE UPPER(name) = ? AND id != ?",
+                                  (library.norm(person["name"]), cid)).fetchone()
+            if clash:
+                msg = (f"{person['name']} is already in this rodeo as well as {comp['name']}. If they're the same "
+                       f"person, rename {comp['name']} to {person['name']} on the draw sheet: that merges the two.")
+            else:
+                rodeo.execute(
+                    "UPDATE competitors SET name = ?, hometown = CASE WHEN TRIM(COALESCE(hometown, '')) = '' "
+                    "THEN ? ELSE hometown END, sponsor = CASE WHEN TRIM(COALESCE(sponsor, '')) = '' THEN ? "
+                    "ELSE sponsor END WHERE id = ?",
+                    (person["name"], person["hometown"], person["sponsor"], cid))
+                rodeo_changed = True
+                msg = f"Changed {comp['name']} to {person['name']} in this rodeo."
+    elif action in ("update_library", "use_library") and field in library.PERSON_FIELDS:
+        ch = next((c for c in pending["changes"] if c["competitor_id"] == cid and c["field"] == field), None)
+        if ch and action == "update_library":
+            library.update_person(lib, ch["person_id"], **{field: ch["rodeo_value"]})
+            msg = f"Updated {ch['name']}'s {field} in the library."
+        elif ch:
+            rodeo.execute(f"UPDATE competitors SET {field} = ? WHERE id = ?", (ch["library_value"], cid))
+            rodeo_changed = True
+            msg = f"Changed {ch['name']}'s {field} in this rodeo to the library's."
+    elif action == "add_contractor":
+        code = library.norm(request.form.get("code", ""))
+        if library.add_contractor(lib, code, request.form.get("contractor_name", "")):
+            msg = f"Added contractor {code}."
+    elif action in ("add_stock", "add_all_stock"):
+        stock = library.pending_stock(rodeo, lib)
+        key = request.form.get("key", "")
+        added = 0
+        for n in stock["new"]:
+            if (action == "add_stock" and n["key"] == key) or (action == "add_all_stock" and not n["close"]):
+                if library.add_stock(lib, n["contractor"], n["brand"], n["name"]):
+                    added += 1
+        msg = f"Added {added} animal{'s' if added != 1 else ''} to the library." if added else None
+    elif action == "rename_stock":
+        stock = library.pending_stock(rodeo, lib)
+        item = next((r for r in stock["renamed"] if r["key"] == request.form.get("key", "")), None)
+        if item:
+            a = item["stock"]
+            library.update_stock(lib, a["id"], a["contractor"], a["brand"], item["name"])
+            msg = f"Renamed {library.stock_label(a)} to {item['name']} in the library."
+    elif action == "record_outs":
+        stock = library.pending_stock(rodeo, lib)
+        n = library.record_outs(rodeo, lib, stock["outs"], stock["changed_outs"])
+        msg = f"Recorded {n} out{'s' if n != 1 else ''} in the library."
+    elif action == "record_results":
+        runs, won = library.record_results(rodeo, lib, library.pending_results(rodeo, lib))
+        msg = f"Recorded {runs} ride{'s' if runs != 1 else ''}/run{'s' if runs != 1 else ''}" + (
+            f" and {won} earnings" if won else "") + " in the library."
+    elif action == "skip":
+        key = request.form.get("key", "")
+        if key:
+            library.dismiss(rodeo, key)
+    lib.commit()
+    rodeo.commit()
+    lib.close()
+    rodeo.close()
+    if rodeo_changed:
+        xml_export.export_all()
+    if msg:
+        flash(msg, "success")
+    return redirect(url_for("library_page") + "#updates")
+
+
+@app.route("/library/stock")
+def library_stock_page():
+    """Manage -> Library -> Stock: bucking stock with their stats,
+    contractors, and the season start date."""
+    lib = library.get_conn()
+    animals = []
+    names = {c["code"]: c["name"] for c in library.contractors(lib)}
+    for a in library.stock_list(lib):
+        st = library.stock_stats(lib, a["id"])
+        animals.append({"row": a, "label": library.stock_label(a), "stats": st,
+                        "contractor_name": names.get(a["contractor"], "")})
+    data = dict(animals=animals, contractors=library.contractors(lib), season=library.season_start(lib))
+    lib.close()
+    return render_template("library_stock.html", **data)
+
+
+@app.route("/library/stock/<int:sid>")
+def library_stock_detail(sid):
+    lib = library.get_conn()
+    a = lib.execute("SELECT * FROM stock WHERE id = ?", (sid,)).fetchone()
+    if not a:
+        lib.close()
+        flash("That animal isn't in the library any more.")
+        return redirect(url_for("library_stock_page"))
+    data = dict(animal=a, label=library.stock_label(a), stats=library.stock_stats(lib, sid),
+                outs=library.outs_for(lib, sid), outcomes=library.OUTCOMES, season=library.season_start(lib),
+                contractor_name=library.contractor_name(lib, a["contractor"]),
+                others=[(o["id"], library.stock_label(o)) for o in library.stock_list(lib) if o["id"] != sid])
+    lib.close()
+    return render_template("library_stock_detail.html", **data)
+
+
+@app.route("/library/stock/<int:sid>/edit", methods=["POST"])
+def library_stock_edit(sid):
+    lib = library.get_conn()
+    if request.form.get("delete"):
+        library.delete_stock(lib, sid)
+        lib.commit()
+        lib.close()
+        flash("Removed from the library, with its outs.", "success")
+        return redirect(url_for("library_stock_page"))
+    if request.form.get("merge_into"):
+        keep = request.form.get("merge_into", type=int)
+        if keep and lib.execute("SELECT 1 FROM stock WHERE id = ?", (keep,)).fetchone():
+            library.merge_stock(lib, keep, sid)
+            lib.commit()
+            lib.close()
+            flash("Merged. Their outs are combined.", "success")
+            return redirect(url_for("library_stock_detail", sid=keep))
+    error = library.update_stock(lib, sid, request.form.get("contractor", ""), request.form.get("brand", ""),
+                                 request.form.get("name", ""))
+    lib.commit()
+    lib.close()
+    if error:
+        flash(error)
+    else:
+        flash("Saved.", "success")
+    return redirect(url_for("library_stock_detail", sid=sid))
+
+
+@app.route("/library/stock/add", methods=["POST"])
+def library_stock_add():
+    lib = library.get_conn()
+    sid = library.add_stock(lib, request.form.get("contractor", ""), request.form.get("brand", ""),
+                            request.form.get("name", ""))
+    lib.commit()
+    lib.close()
+    if sid:
+        flash("Added to the library.", "success")
+    else:
+        flash("That animal is already in the library (or needs a brand or a name).")
+    return redirect(url_for("library_stock_page") + "#stock")
+
+
+@app.route("/library/contractors/<int:cid>", methods=["POST"])
+def library_contractor_edit(cid):
+    lib = library.get_conn()
+    if request.form.get("delete"):
+        lib.execute("DELETE FROM contractors WHERE id = ?", (cid,))
+        flash("Contractor removed. Their stock stays in the library.", "success")
+    else:
+        error = library.update_contractor(lib, cid, request.form.get("code", ""), request.form.get("name", ""))
+        if error:
+            flash(error)
+        else:
+            flash("Saved.", "success")
+    lib.commit()
+    lib.close()
+    xml_export.export_all()
+    return redirect(url_for("library_stock_page") + "#contractors")
+
+
+@app.route("/library/contractors/add", methods=["POST"])
+def library_contractor_add():
+    lib = library.get_conn()
+    code = library.norm(request.form.get("code", ""))
+    if library.add_contractor(lib, code, request.form.get("name", "")):
+        flash(f"Added contractor {code}.", "success")
+    elif code:
+        flash(f"{code} is already in the library.")
+    lib.commit()
+    lib.close()
+    return redirect(url_for("library_stock_page") + "#contractors")
+
+
+@app.route("/library/people/add", methods=["POST"])
+def library_add_person():
+    lib = library.get_conn()
+    name = importer.format_name(request.form.get("name", ""))
+    if library.add_person(lib, name, importer.fix_hometown(request.form.get("hometown", "").strip()),
+                          request.form.get("sponsor", "")):
+        flash(f"Added {library.norm(name)} to the library.", "success")
+    elif name:
+        flash(f"{library.norm(name)} is already in the library.")
+    lib.commit()
+    lib.close()
+    return redirect(url_for("library_page", added=1))  # the Name box gets the cursor (and scrolls into view)
+
+
+@app.route("/library/people/<int:pid>", methods=["GET", "POST"])
+def library_edit_person(pid):
+    """GET: one contestant's page (stats per event, earnings, results,
+    edit, merge). POST: save an edit, delete, or merge."""
+    lib = library.get_conn()
+    if request.method == "GET":
+        person = lib.execute("SELECT * FROM people WHERE id = ?", (pid,)).fetchone()
+        if not person:
+            lib.close()
+            flash("That person isn't in the library any more.")
+            return redirect(url_for("library_page") + "#people")
+        data = dict(person=person, stats=library.person_stats(lib, pid), runs=library.runs_for(lib, pid),
+                    earnings=library.earnings_for(lib, pid), season=library.season_start(lib),
+                    outcomes={**library.RIDE_OUTCOMES, **library.RUN_OUTCOMES},
+                    others=[(o["id"], o["name"]) for o in library.people(lib) if o["id"] != pid])
+        lib.close()
+        return render_template("library_person.html", **data)
+    back = request.form.get("back") == "detail"
+    if request.form.get("merge_into"):
+        keep = request.form.get("merge_into", type=int)
+        if keep and lib.execute("SELECT 1 FROM people WHERE id = ?", (keep,)).fetchone():
+            library.merge_person(lib, keep, pid)
+            lib.commit()
+            lib.close()
+            flash("Merged. Their results and earnings are combined.", "success")
+            return redirect(url_for("library_edit_person", pid=keep))
+    if request.form.get("delete"):
+        library.delete_person(lib, pid)
+        error = None
+        back = False
+        flash("Removed from the library.", "success")
+    else:
+        error = library.update_person(
+            lib, pid, name=importer.format_name(request.form.get("name", "")),
+            hometown=importer.fix_hometown(request.form.get("hometown", "").strip()),
+            sponsor=request.form.get("sponsor", ""))
+        if error:
+            flash(error)
+        else:
+            flash("Saved.", "success")
+    lib.commit()
+    lib.close()
+    if back:
+        return redirect(url_for("library_edit_person", pid=pid))
+    return redirect(url_for("library_page") + "#people")
+
+
+
 @app.route("/competitors", methods=["GET", "POST"])
 def competitors():
     conn = get_conn()
@@ -298,7 +642,7 @@ def competitors():
         _try_link_partner(conn, new_id)
         conn.commit()
         conn.close()
-        return redirect(url_for("competitors"))
+        return redirect(url_for("competitors", added=1))  # cursor back in Name for the next one
     people = conn.execute(
         """
         SELECT c.id, c.name, c.hometown, c.sponsor, c.partner_id, c.draw_animal,
@@ -312,10 +656,24 @@ def competitors():
     return render_template("competitors.html", people=people)
 
 
+def _delete_entries(conn, where, params=()):
+    """Deletes entries (WHERE clause on entries) and everything pointing at
+    them: their judge scores, and Who's Up if it's showing one of them.
+    Deleting the entries first fails the database's foreign-key check."""
+    ids = [r[0] for r in conn.execute(f"SELECT id FROM entries WHERE {where}", params)]
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        marks = ",".join("?" * len(chunk))
+        conn.execute(f"UPDATE whos_up SET entry_id = NULL WHERE entry_id IN ({marks})", chunk)
+        conn.execute(f"DELETE FROM judge_scores WHERE entry_id IN ({marks})", chunk)
+        conn.execute(f"DELETE FROM entries WHERE id IN ({marks})", chunk)
+    return len(ids)
+
+
 @app.route("/competitors/<int:cid>/delete", methods=["POST"])
 def delete_competitor(cid):
     conn = get_conn()
-    conn.execute("DELETE FROM entries WHERE competitor_id = ?", (cid,))
+    _delete_entries(conn, "competitor_id = ?", (cid,))
     conn.execute("DELETE FROM starting_earnings WHERE competitor_id = ?", (cid,))
     # Nobody keeps pointing at them as a team partner.
     conn.execute("UPDATE entries SET partner_id = NULL WHERE partner_id = ?", (cid,))
@@ -368,7 +726,7 @@ def delete_event(eid):
     conn = get_conn()
     round_ids = [r["id"] for r in conn.execute("SELECT id FROM rounds WHERE event_id = ?", (eid,))]
     for rid in round_ids:
-        conn.execute("DELETE FROM entries WHERE round_id = ?", (rid,))
+        _delete_entries(conn, "round_id = ?", (rid,))
     conn.execute("DELETE FROM rounds WHERE event_id = ?", (eid,))
     conn.execute("DELETE FROM event_payouts WHERE event_id = ?", (eid,))
     conn.execute("DELETE FROM starting_earnings WHERE event_id = ?", (eid,))
@@ -651,17 +1009,10 @@ def event_detail(eid):
     entered_ids = {e["competitor_id"] for e in entries} if current_round_key != "all" else set()
     entered_keys = ({(e["competitor_id"], e["entry_no"], e["partner_id"]) for e in entries}
                     if current_round_key != "all" else set())
-    # Contestants already in this round, offered again as a second entry
-    # (roughstock double entries). Not for team events: a different team
-    # is a different header/heeler pair, entered as its own row.
-    enter_again = []
-    if current_round_key != "all" and not event["is_team"]:
-        seen = set()
-        for e in entries:
-            if e["competitor_id"] not in seen and (e["name"] or "").strip():
-                seen.add(e["competitor_id"])
-                enter_again.append({"id": e["competitor_id"], "name": e["name"], "hometown": e["hometown"]})
-        enter_again.sort(key=lambda c: c["name"])
+    # Everything the "Add contestant" search box can add (see
+    # _add_contestant_options).
+    add_options = (_add_contestant_options(conn, event, int(current_round_key))
+                   if current_round_key != "all" else [])
     # Draw-sheet entry number control: shown for anyone entered more than
     # once in this event (double entries, and re-ride pairs).
     doubled = results.double_entered(conn, eid)
@@ -671,15 +1022,6 @@ def event_detail(eid):
     for e in entries:
         e["entry_label"] = results.entry_label(e["entry_no"], e["competitor_id"] in doubled)
         e["show_entry_no"] = (not event["is_team"]) and (e["competitor_id"] in doubled or e["competitor_id"] in multi)
-    available = []
-    if current_round_key != "all":
-        available = conn.execute("SELECT * FROM competitors ORDER BY name").fetchall()
-        # Blank-name rows are re-ride reserve placeholders (importer.py)
-        # or unfilled team-late-entry partners (add_late_entry) -- they
-        # exist to be filled in via update_competitor_field, not to be
-        # picked from this list, so they'd otherwise pile up here as
-        # empty options round after round.
-        available = [c for c in available if c["id"] not in entered_ids and c["name"].strip()]
 
     # "Copy from another round" -- e.g. pulling round 1's qualifiers into
     # a short-go round 2, which typically has different stock than round
@@ -739,8 +1081,7 @@ def event_detail(eid):
         current_round_key=current_round_key,
         current_round=current_round_row,
         entries=entries,
-        available=available,
-        enter_again=enter_again,
+        add_options=add_options,
         other_rounds=other_rounds,
         copy_source_id=copy_source_id,
         copy_source_entries=copy_source_entries,
@@ -828,13 +1169,17 @@ def judge_score_manual_set(eid, seat):
         conn.close()
         return jsonify(ok=False, error="Unrecognized outcome."), 400
 
+    # The rider score can be left blank: stock can be marked on its own
+    # (it still counts on the Stock leaderboard), and the final score just
+    # waits until every judge has a rider score or a penalty call too.
     rider_score = None
-    if not outcome or outcome not in _judge_outcomes_no_rider_score():
+    raw_rider = request.form.get("rider_score", "").strip()
+    if raw_rider and (not outcome or outcome not in _judge_outcomes_no_rider_score()):
         try:
-            rider_score = float(request.form.get("rider_score", ""))
+            rider_score = float(raw_rider)
         except (TypeError, ValueError):
             conn.close()
-            return jsonify(ok=False, error="Missing or invalid rider score."), 400
+            return jsonify(ok=False, error="Invalid rider score."), 400
         if not scoring.valid_judge_score(rider_score):
             conn.close()
             return jsonify(ok=False, error="Rider score must be 1-25 in half points."), 400
@@ -1378,7 +1723,7 @@ def delete_round(rid):
     conn = get_conn()
     row = conn.execute("SELECT event_id FROM rounds WHERE id = ?", (rid,)).fetchone()
     eid = row["event_id"] if row else None
-    conn.execute("DELETE FROM entries WHERE round_id = ?", (rid,))
+    _delete_entries(conn, "round_id = ?", (rid,))
     conn.execute("DELETE FROM rounds WHERE id = ?", (rid,))
     conn.commit()
     conn.close()
@@ -1486,6 +1831,228 @@ def _entry_no_for_new_entry(conn, entry_id):
     return _free_entry_no(conn, me["round_id"], me["competitor_id"], entry_id)
 
 
+def _line_summaries(conn, event):
+    """{line key: {"competitor_id", "entry_no", "partner_id", "name",
+    "partner", "hometown", "runs": [(entry_id, round_id, round_number, text)],
+    "statuses": {round_id: [status]}}} for every named entry line in an
+    event, with each run as "Round 1: 82.00 on SLIP UP" (or "to go")."""
+    rows = conn.execute(
+        """SELECT e.id, e.round_id, e.entry_no, COALESCE(e.status, 'pending') as status, e.score_value,
+                  COALESCE(e.draw_animal, '') as draw_animal, e.competitor_id,
+                  COALESCE(e.partner_id, c.partner_id) as partner_id,
+                  c.name, c.hometown, pc.name as partner_name,
+                  r.round_number, r.name as round_name
+           FROM entries e JOIN rounds r ON r.id = e.round_id
+           JOIN competitors c ON c.id = e.competitor_id
+           LEFT JOIN competitors pc ON pc.id = COALESCE(e.partner_id, c.partner_id)
+           WHERE r.event_id = ? AND TRIM(COALESCE(c.name, '')) != ''
+           ORDER BY r.round_number, r.id, e.draw_order""", (event["id"],)).fetchall()
+    lines = {}
+    for r in rows:
+        key = results.line_key(r["competitor_id"], r["entry_no"], r["partner_id"], event["is_team"])
+        line = lines.setdefault(key, {
+            "competitor_id": r["competitor_id"], "entry_no": r["entry_no"] or 1,
+            "partner_id": r["partner_id"] if event["is_team"] else None,
+            "name": r["name"], "partner": (r["partner_name"] or "") if event["is_team"] else "",
+            "hometown": r["hometown"] or "", "runs": [], "statuses": {},
+        })
+        shown = scoring.display_for(r["status"], r["score_value"], event["scoring_type"])
+        text = f"{r['round_name'] or 'Round ' + str(r['round_number'])}: {shown or 'to go'}"
+        if r["draw_animal"]:
+            text += f" on {r['draw_animal']}"
+        line["runs"].append((r["id"], r["round_id"], r["round_number"], text))
+        line["statuses"].setdefault(r["round_id"], []).append(r["status"])
+    return lines
+
+
+def _add_contestant_options(conn, event, round_id):
+    """Everything the draw sheet's "Add contestant" search box can add to
+    this round, as plain dicts for the page's script:
+      - kind "line": an entry this event already has (a double-entered
+        contestant's (1) and (2) are separate choices, a team is its
+        header/heeler pair), with how it's done so far, and greyed out if
+        it's already in this round (unless a re-ride is waiting for it);
+      - kind "another": a further entry for a solo contestant already in
+        the event (shown once you type their name);
+      - kind "person": anyone else in the system.
+    "New contestant" / a blank row are added by the script itself."""
+    lines = _line_summaries(conn, event)
+    doubled = results.double_entered(conn, event["id"])
+    options, owners = [], {}
+    for key, line in lines.items():
+        here = line["statuses"].get(round_id, [])
+        waiting_re_ride = bool(here) and all(st == "re_ride" for st in here)
+        label = line["name"]
+        if event["is_team"]:
+            label += "/" + (line["partner"] or "?")
+        elif line["competitor_id"] in doubled:
+            label += f" ({line['entry_no']})"
+        options.append({
+            "kind": "line", "label": label, "search": (line["name"] + " " + line["partner"]).lower(),
+            "detail": " · ".join(t for _, _, _, t in line["runs"]) or line["hometown"],
+            "competitor_id": line["competitor_id"], "entry_no": line["entry_no"],
+            "partner_id": line["partner_id"] or "",
+            "taken": bool(here) and not waiting_re_ride,
+            "note": "re-ride" if waiting_re_ride else ("already in this round" if here else ""),
+        })
+        owners.setdefault(line["competitor_id"], {"name": line["name"], "max": 0})
+        owners[line["competitor_id"]]["max"] = max(owners[line["competitor_id"]]["max"], line["entry_no"])
+    if not event["is_team"]:
+        for cid, o in owners.items():
+            n = o["max"] + 1
+            options.append({"kind": "another", "label": f"{o['name']} ({n})", "search": o["name"].lower(),
+                            "detail": f"a new entry: their entry {n} in this event", "competitor_id": cid,
+                            "entry_no": n, "partner_id": "", "taken": False, "note": ""})
+    here_names = set()
+    for c in conn.execute("SELECT id, name, hometown FROM competitors WHERE TRIM(COALESCE(name, '')) != '' ORDER BY name"):
+        here_names.add(library.norm(c["name"]))
+        if c["id"] in owners:
+            continue
+        options.append({"kind": "person", "label": c["name"], "search": c["name"].lower(),
+                        "detail": c["hometown"] or "", "competitor_id": c["id"], "entry_no": "",
+                        "partner_id": "", "taken": False, "note": ""})
+    # Library people not in this rodeo yet (see library.py).
+    try:
+        lib = library.get_conn()
+        for p in library.people(lib):
+            if library.norm(p["name"]) in here_names:
+                continue
+            options.append({"kind": "library", "label": p["name"], "search": p["name"].lower(),
+                            "detail": p["hometown"] or "", "library_id": p["id"], "competitor_id": "",
+                            "entry_no": "", "partner_id": "", "taken": False, "note": "library"})
+        lib.close()
+    except sqlite3.Error as e:  # never let the library break the draw sheet
+        print(f"[Rodeo Control] library unavailable: {e}")
+    return options
+
+
+@app.route("/rounds/<int:rid>/add_entry", methods=["POST"])
+def add_entry(rid):
+    """The draw sheet's "Add contestant" box: adds one row at the bottom
+    of the draw (next draw number), then jumps to it.
+      kind=line     -- an entry this event already has: same entry number
+                       (and, for teams, the same heeler)
+      kind=another  -- a further entry for a solo contestant
+      kind=person   -- someone in the system, new to this event
+      kind=library  -- someone from the library, copied into this rodeo
+      kind=new      -- a new contestant with the typed name, or a blank
+                       row if no name (a team gets a blank heeler too)"""
+    conn = get_conn()
+    rnd = conn.execute("SELECT r.event_id, r.locked, ev.is_team FROM rounds r JOIN events ev ON ev.id = r.event_id "
+                       "WHERE r.id = ?", (rid,)).fetchone()
+    if not rnd:
+        conn.close()
+        return redirect(url_for("events"))
+    eid, is_team = rnd["event_id"], bool(rnd["is_team"])
+    if rnd["locked"]:
+        conn.close()
+        flash("This round is locked — unlock it to add a contestant.")
+        return redirect(url_for("event_detail", eid=eid, round=rid))
+    kind = request.form.get("kind", "new")
+    cid = request.form.get("competitor_id", type=int)
+    entry_no = request.form.get("entry_no", type=int)
+    partner_id = request.form.get("partner_id", type=int)
+    focus = "animal"
+
+    if kind == "new":
+        name = importer.format_name(request.form.get("name", ""))
+        existing = conn.execute("SELECT id FROM competitors WHERE UPPER(name) = ? AND name != ''", (name,)).fetchone() \
+            if name else None
+        if existing:
+            kind, cid = "person", existing["id"]
+        else:
+            cid = conn.execute("INSERT INTO competitors (name, hometown) VALUES (?, '')", (name,)).lastrowid
+            focus = "name" if not name else "hometown"
+            kind = "person"
+    elif kind == "library":
+        # From the library: copied into this rodeo (or matched by name if
+        # they're somehow here already).
+        lib = library.get_conn()
+        person = lib.execute("SELECT * FROM people WHERE id = ?", (request.form.get("library_id", type=int),)).fetchone()
+        lib.close()
+        cid = None
+        if person:
+            existing = conn.execute("SELECT id FROM competitors WHERE UPPER(name) = ?", (library.norm(person["name"]),)).fetchone()
+            cid = existing["id"] if existing else conn.execute(
+                "INSERT INTO competitors (name, hometown, sponsor) VALUES (?, ?, ?)",
+                (person["name"], person["hometown"], person["sponsor"])).lastrowid
+        kind = "person"
+    if not cid or not conn.execute("SELECT 1 FROM competitors WHERE id = ?", (cid,)).fetchone():
+        conn.close()
+        flash("That contestant couldn't be found.")
+        return redirect(url_for("event_detail", eid=eid, round=rid))
+
+    if kind == "line":
+        here = [r[0] for r in conn.execute(
+            "SELECT COALESCE(status, 'pending') FROM entries WHERE round_id = ? AND competitor_id = ? AND entry_no = ?"
+            + (" AND partner_id IS ?" if is_team else ""),
+            (rid, cid, entry_no or 1, *( [partner_id] if is_team else [] )))]
+        if here and not all(st == "re_ride" for st in here):
+            conn.close()
+            flash("That entry is already in this round.")
+            return redirect(url_for("event_detail", eid=eid, round=rid))
+        entry_no = entry_no or 1
+    elif kind == "another":
+        entry_no = (conn.execute(
+            """SELECT COALESCE(MAX(e.entry_no), 0) + 1 FROM entries e JOIN rounds r ON r.id = e.round_id
+               WHERE r.event_id = ? AND e.competitor_id = ?""", (eid, cid)).fetchone()[0])
+        partner_id = None
+    else:  # person
+        entry_no = _free_entry_no(conn, rid, cid)
+        partner_id = None
+
+    if is_team and not partner_id:
+        # A new team: the heeler starts blank, ready to type in, as before.
+        partner_id = conn.execute("INSERT INTO competitors (name, hometown) VALUES ('', '')").lastrowid
+        conn.execute("UPDATE competitors SET partner_id = ? WHERE id = ?", (cid, partner_id))
+        if not conn.execute("SELECT partner_id FROM competitors WHERE id = ?", (cid,)).fetchone()[0]:
+            conn.execute("UPDATE competitors SET partner_id = ? WHERE id = ?", (partner_id, cid))
+        focus = "partner" if focus == "animal" else focus
+
+    next_order = conn.execute("SELECT COALESCE(MAX(draw_order), 0) + 1 FROM entries WHERE round_id = ?", (rid,)).fetchone()[0]
+    next_draw = conn.execute("SELECT COALESCE(MAX(draw_number), 0) + 1 FROM entries WHERE round_id = ?", (rid,)).fetchone()[0]
+    new_id = conn.execute(
+        "INSERT INTO entries (round_id, competitor_id, draw_order, draw_number, status, entry_no, partner_id) "
+        "VALUES (?, ?, ?, ?, 'pending', ?, ?)",
+        (rid, cid, next_order, next_draw, entry_no, partner_id if is_team else None)).lastrowid
+    conn.commit()
+    conn.close()
+    xml_export.export_all()
+    return redirect(url_for("event_detail", eid=eid, round=rid, added=new_id, focus=focus))
+
+
+def _entry_choice_for(conn, entry_id):
+    """After a row is renamed into a contestant who already has two or more
+    entries in this event (solo events), the choices for which entry this
+    row is -- unless it's clearly a waiting re-ride. None when there's
+    nothing to ask."""
+    row = conn.execute(
+        """SELECT e.id, e.round_id, e.entry_no, e.competitor_id, r.event_id, r.round_number, ev.is_team
+           FROM entries e JOIN rounds r ON r.id = e.round_id JOIN events ev ON ev.id = r.event_id
+           WHERE e.id = ?""", (entry_id,)).fetchone()
+    if not row or row["is_team"]:
+        return None
+    event = conn.execute("SELECT * FROM events WHERE id = ?", (row["event_id"],)).fetchone()
+    lines = [l for l in _line_summaries(conn, event).values() if l["competitor_id"] == row["competitor_id"]]
+    numbers = sorted({l["entry_no"] for l in lines})
+    if len(numbers) < 2:
+        return None
+    # A re-ride waiting in this round number (the rename gave this row the
+    # re-ride's entry number -- see _entry_no_for_new_entry) decides it.
+    others = conn.execute(
+        """SELECT COALESCE(e.status, 'pending') FROM entries e JOIN rounds r ON r.id = e.round_id
+           WHERE r.event_id = ? AND r.round_number = ? AND e.competitor_id = ? AND e.entry_no = ? AND e.id != ?""",
+        (row["event_id"], row["round_number"], row["competitor_id"], row["entry_no"], entry_id)).fetchall()
+    if others and all(o[0] == "re_ride" for o in others):
+        return None
+    options = []
+    for l in sorted(lines, key=lambda l: l["entry_no"]):
+        runs = [t for e_id, _, _, t in l["runs"] if e_id != entry_id]
+        options.append({"entry_no": l["entry_no"], "detail": " · ".join(runs) or "no runs yet"})
+    options.append({"entry_no": numbers[-1] + 1, "detail": "a new entry"})
+    return {"entry_id": entry_id, "name": lines[0]["name"], "current": row["entry_no"], "options": options}
+
+
 @app.route("/entries/<int:eid>/entry_no", methods=["POST"])
 def set_entry_no(eid):
     """Which of a double-entered contestant's entries this is: their
@@ -1504,30 +2071,11 @@ def set_entry_no(eid):
         conn.commit()
     conn.close()
     xml_export.export_all()
+    if request.headers.get("X-Requested-With") == "fetch":
+        return jsonify(ok=bool(row))
     if not row:
         return redirect(url_for("events"))
     return redirect(request.referrer or url_for("event_detail", eid=row["event_id"], round=row["round_id"]))
-
-
-@app.route("/rounds/<int:rid>/add_competitor", methods=["POST"])
-def add_to_round(rid):
-    cid = request.form["competitor_id"]
-    conn = get_conn()
-    eid = conn.execute("SELECT event_id FROM rounds WHERE id = ?", (rid,)).fetchone()["event_id"]
-    next_order = conn.execute(
-        "SELECT COALESCE(MAX(draw_order), 0) + 1 as n FROM entries WHERE round_id = ?", (rid,)
-    ).fetchone()["n"]
-    # Already in this round number -> this is their next entry (a double
-    # entry), numbered so it places and gets paid separately.
-    entry_no = _free_entry_no(conn, rid, cid)
-    conn.execute(
-        "INSERT INTO entries (round_id, competitor_id, draw_order, status, entry_no) VALUES (?, ?, ?, 'pending', ?)",
-        (rid, cid, next_order, entry_no),
-    )
-    conn.commit()
-    conn.close()
-    xml_export.export_all()
-    return redirect(url_for("event_detail", eid=eid, round=rid))
 
 
 @app.route("/rounds/<int:rid>/copy_competitors", methods=["POST"])
@@ -1589,51 +2137,6 @@ def copy_competitors_to_round(rid):
     return redirect(url_for("event_detail", eid=eid, round=rid))
 
 
-@app.route("/rounds/<int:rid>/add_late_entry", methods=["POST"])
-def add_late_entry(rid):
-    """Quickly append a blank row for a late competitor -- a new competitor
-    record and a draw entry in one click, landing at the bottom of the
-    draw ready to type a name into, without leaving the scoring page.
-    For team roping (or any partnered event), a linked blank heeler
-    competitor is created too, so the Heeler column is immediately
-    editable instead of showing "no partner linked"."""
-    conn = get_conn()
-    row = conn.execute("SELECT event_id FROM rounds WHERE id = ?", (rid,)).fetchone()
-    if not row:
-        conn.close()
-        return redirect(url_for("events"))
-    eid = row["event_id"]
-
-    event_row = conn.execute("SELECT is_team FROM events WHERE id = ?", (eid,)).fetchone()
-    is_team_event = bool(event_row["is_team"]) if event_row else False
-
-    cur = conn.execute("INSERT INTO competitors (name, hometown) VALUES ('', '')")
-    new_competitor_id = cur.lastrowid
-
-    if is_team_event:
-        cur_partner = conn.execute("INSERT INTO competitors (name, hometown) VALUES ('', '')")
-        partner_id = cur_partner.lastrowid
-        conn.execute("UPDATE competitors SET partner_id = ? WHERE id = ?", (partner_id, new_competitor_id))
-        conn.execute("UPDATE competitors SET partner_id = ? WHERE id = ?", (new_competitor_id, partner_id))
-
-    next_order = conn.execute(
-        "SELECT COALESCE(MAX(draw_order), 0) + 1 as n FROM entries WHERE round_id = ?", (rid,)
-    ).fetchone()["n"]
-    next_draw_number = conn.execute(
-        "SELECT COALESCE(MAX(draw_number), 0) + 1 as n FROM entries WHERE round_id = ?", (rid,)
-    ).fetchone()["n"]
-    cur2 = conn.execute(
-        "INSERT INTO entries (round_id, competitor_id, draw_order, draw_number, status, partner_id) "
-        "VALUES (?, ?, ?, ?, 'pending', ?)",
-        (rid, new_competitor_id, next_order, next_draw_number, partner_id if is_team_event else None),
-    )
-    new_entry_id = cur2.lastrowid
-    conn.commit()
-    conn.close()
-    xml_export.export_all()
-    return redirect(url_for("event_detail", eid=eid, round=rid, added=new_entry_id))
-
-
 @app.route("/entries/<int:eid>/remove", methods=["POST"])
 def remove_entry(eid):
     conn = get_conn()
@@ -1647,8 +2150,7 @@ def remove_entry(eid):
         conn.close()
         flash("This round is locked — unlock it to remove an entry.")
         return redirect(url_for("event_detail", eid=event_id, round=rid))
-    conn.execute("UPDATE whos_up SET entry_id = NULL WHERE entry_id = ?", (eid,))
-    conn.execute("DELETE FROM entries WHERE id = ?", (eid,))
+    _delete_entries(conn, "id = ?", (eid,))
     conn.commit()
     conn.close()
     xml_export.export_all()
@@ -1840,7 +2342,18 @@ def update_competitor_field(cid):
             conn.commit()
             conn.close()
             xml_export.export_all()
-            return jsonify(ok=True, display=existing["name"], merged=True, competitor_id=target_id)
+            # A contestant with two or more entries here: ask which one
+            # this row is rather than picking silently.
+            choice = None
+            if field == "name":
+                c2 = get_conn()
+                for moved_id in moved:
+                    choice = _entry_choice_for(c2, moved_id)
+                    if choice:
+                        break
+                c2.close()
+            return jsonify(ok=True, display=existing["name"], merged=True, competitor_id=target_id,
+                           choose_entry=choice)
 
     conn.execute(f"UPDATE competitors SET {field} = ? WHERE id = ?", (value, cid))
     if field == "name":
@@ -2600,15 +3113,12 @@ def judge_timed_penalty(seat):
 # every round of the chosen event, since a stock contractor cares how
 # an animal did across the whole event, not one round at a time.
 #
-# Only counts entries the scorekeeper has actually finalized (status
-# != 'pending') -- judges can submit their marks well before that
-# happens, and a score sitting in judge_scores isn't official yet. An
-# entry only ever leaves 'pending' via Finalize Score (or the
-# scorekeeper typing a score in directly), so this is exactly the
-# right gate: showing a stock score before finalize would let the
-# leaderboard jump the gun on a call the scorekeeper hasn't signed off
-# on -- e.g. a still-unresolved judge disagreement, or a mark that's
-# about to be corrected.
+# An animal counts once EVERY judge has marked the stock, finalized or
+# not: the stock half doesn't depend on the rider's score or any penalty
+# call, so stock can be marked with no rider score at all and still
+# show (decided 2026-12-10; it used to wait for Finalize). A finalized
+# ride also shows with only some judges' stock marks in, as before,
+# listed after the complete ones.
 @app.route("/stock")
 def stock_page():
     conn = get_conn()
@@ -2622,14 +3132,14 @@ def stock_page():
     if selected_event_id:
         entries = conn.execute(
             """
-            SELECT e.id as entry_id, e.draw_number,
+            SELECT e.id as entry_id, e.draw_number, e.status,
                    COALESCE(e.draw_animal, '') as stock_name,
                    c.name as rider_name,
                    r.name as round_name, r.round_number
             FROM entries e
             JOIN rounds r ON e.round_id = r.id
             JOIN competitors c ON e.competitor_id = c.id
-            WHERE r.event_id = ? AND e.status != 'pending'
+            WHERE r.event_id = ?
             ORDER BY r.round_number, e.draw_order
             """,
             (selected_event_id,),
@@ -2642,6 +3152,9 @@ def stock_page():
             scores_by_seat = {jr["judge_seat"]: jr["stock_score"] for jr in judge_rows if jr["stock_score"] is not None}
             if not scores_by_seat:
                 continue  # no judge has scored this animal at all yet -- nothing to show
+            combined = scoring.combine_scores_by_seat(scores_by_seat, judge_count)
+            if e["status"] == "pending" and combined is None:
+                continue  # not finalized and not every judge has marked the stock yet
             rows.append(
                 {
                     "entry_id": e["entry_id"],
@@ -2649,7 +3162,7 @@ def stock_page():
                     "rider_name": e["rider_name"],
                     "round_name": e["round_name"],
                     "draw_number": e["draw_number"],
-                    "stock_score": scoring.combine_scores_by_seat(scores_by_seat, judge_count),
+                    "stock_score": combined,
                     "submitted_count": len(scores_by_seat),
                     "judge_count": judge_count,
                 }
@@ -3063,9 +3576,9 @@ def _announcer_stock_top(conn):
     Event/Round controls in the topbar) -- mixing events together
     doesn't mean anything to a stock contractor or an announcer, since
     animals only ever compete against other animals within the same
-    event (a bareback horse isn't ranked against a bull). Same
-    finalize-gate as the Stock tab (see stock_page): only counts
-    entries the scorekeeper has actually finalized."""
+    event (a bareback horse isn't ranked against a bull). Same rule as
+    the Stock tab (see stock_page): an animal counts once every judge
+    has marked the stock, finalized or not."""
     live_event_id = get_setting("live_event_id")
     if not live_event_id:
         return []
@@ -3082,7 +3595,7 @@ def _announcer_stock_top(conn):
         FROM entries e
         JOIN rounds r ON e.round_id = r.id
         JOIN competitors c ON e.competitor_id = c.id
-        WHERE r.event_id = ? AND e.status != 'pending'
+        WHERE r.event_id = ?
         """,
         (live_event_id,),
     ).fetchall()
@@ -3254,10 +3767,15 @@ def import_preview():
         return redirect(url_for("import_page"))
 
     if not result["events"]:
-        if result["warnings"]:
-            flash(result["warnings"][0])
+        # A real reason (e.g. an unsupported format) beats the generic
+        # message; "skipped a row" notes only mean nothing looked like a
+        # draw, so they'd just be confusing on their own.
+        reasons = [w for w in result["warnings"] if not w.startswith("Skipped a row")]
+        if reasons:
+            flash(reasons[0])
         else:
-            flash("No events could be found in that file. Double check it's a draw sheet page.")
+            flash("No events could be found in that file. It needs to be a draw: event and round headings "
+                  "with contestants listed under them.")
         return redirect(url_for("import_page"))
 
     token = uuid.uuid4().hex
@@ -3279,7 +3797,10 @@ def import_preview():
             ).fetchone()
             running_max = row["n"]
         for ri in range(len(ev["rounds"])):
-            running_max += 1
+            # A sheet that numbers its performances (see
+            # importer.parse_draw_table) keeps those numbers, gaps and all.
+            given = ev["rounds"][ri].get("round_number")
+            running_max = given if given else running_max + 1
             auto_round_numbers[f"{ei}:{ri}"] = running_max
     conn.close()
 
@@ -3295,8 +3816,18 @@ def import_preview():
         fullest_event = max(result["events"], key=lambda ev: len(ev["rounds"]))
         bulk_round_defaults = [r["name"] for r in fullest_event["rounds"]]
 
+    # For a draw that doesn't say which event it is (see
+    # importer.parse_day_sheet): your events first, then the usual ones.
+    conn = get_conn()
+    existing_names = [r["name"] for r in conn.execute("SELECT name FROM events ORDER BY name")]
+    conn.close()
+    common = ["Bareback Riding", "Saddle Bronc Riding", "Bull Riding", "Tie-Down Roping", "Steer Wrestling",
+              "Team Roping", "Barrel Racing", "Breakaway Roping"]
+    event_name_choices = existing_names + [n for n in common if n.upper() not in {e.upper() for e in existing_names}]
+
     return render_template(
         "import_preview.html",
+        event_name_choices=event_name_choices,
         token=token,
         result=result,
         auto_round_numbers=auto_round_numbers,
@@ -3325,6 +3856,22 @@ def import_review():
 
     selected_round_keys = set(request.form.getlist("round_key"))  # "eventIdx:roundIdx"
 
+    # A draw that doesn't name its event: use what the scorekeeper typed.
+    for ei, ev in enumerate(result["events"]):
+        if ev.get("ask_event"):
+            typed = " ".join(request.form.get(f"event_name__{ei}", "").split())
+            if not typed:
+                flash("Pick or type which event this draw is for.")
+                return redirect(url_for("import_page"))
+            conn = get_conn()
+            match = conn.execute("SELECT name, scoring_type FROM events WHERE UPPER(name) = UPPER(?)",
+                                 (typed,)).fetchone()
+            conn.close()
+            if not match and typed == typed.lower():
+                typed = typed.title()           # "bull riding" -> "Bull Riding"
+            ev["name"] = match["name"] if match else typed
+            ev["scoring_type"] = match["scoring_type"] if match else importer._guess_scoring_type(typed)
+
     staged_rounds = []
     for ei, ev in enumerate(result["events"]):
         for ri, rnd in enumerate(ev["rounds"]):
@@ -3333,7 +3880,7 @@ def import_review():
                 continue
             override_name = request.form.get(f"round_name__{key}", "").strip() or rnd["name"]
             round_number_raw = request.form.get(f"round_number__{key}", "").strip()
-            round_number = int(round_number_raw) if round_number_raw.isdigit() else None
+            round_number = int(round_number_raw) if round_number_raw.isdigit() else rnd.get("round_number")
             staged_rounds.append({
                 "event_name": ev["name"],
                 "scoring_type": ev["scoring_type"],
@@ -3582,15 +4129,16 @@ def paytables_page():
 
 @app.route("/paytables/add_standard", methods=["POST"])
 def add_standard_paytables():
-    """Adds the CPRA rulebook's standard % splits (see money.STANDARD_PAYTABLES)."""
+    """Adds the rulebook's standard % splits (see money.standard_paytables)."""
     conn = get_conn()
     added = money.add_standard_paytables(conn)
     conn.close()
+    book = money.rulebook_label()
     if added:
-        flash(f"Added {added} standard CPRA paytable{'s' if added != 1 else ''}. Each one is a % of the purse you "
+        flash(f"Added {added} standard {book} paytable{'s' if added != 1 else ''}. Each one is a % of the purse you "
               "enter on the event's Money page.", "success")
     else:
-        flash("The standard CPRA paytables are already here.", "success")
+        flash(f"The standard {book} paytables are already here.", "success")
     return redirect(url_for("paytables_page"))
 
 
@@ -3807,10 +4355,12 @@ def event_money_page(eid):
     # Purses that come from the split (only % paytables use them).
     split_purses = {n: p for n, p in split["purses"].items()
                     if (assigned.get(n) and tables_by_id.get(assigned[n]["paytable_id"], {}).get("kind") == "percent")}
+    small_field = money.small_field(conn, event)
+    entered = money.entered_count(conn, event)
     all_events = conn.execute("SELECT id, name FROM events ORDER BY position, created_at").fetchall()
     conn.close()
     return render_template(
-        "event_money.html", event=event, all_events=all_events, rows=rows, average=average,
+        "event_money.html", small_field=small_field, entered=entered, event=event, all_events=all_events, rows=rows, average=average,
         tables=tables, tables_json={t["id"]: {"name": t["name"], "kind": t["kind"], "values": t["values"]} for t in tables},
         people=m["people"], round_numbers=m["round_numbers"], money_on=money.enabled(),
         format_money=money.format_money, last_round=numbers[-1] if numbers else None,
@@ -3858,10 +4408,31 @@ def settings():
         set_setting("enable_video_review", "1" if request.form.get("enable_video_review") else "")
         set_setting("money_enabled", "1" if request.form.get("money_enabled") else "")
         set_setting("money_split_unclaimed", "1" if request.form.get("money_split_unclaimed") else "0")
+        if request.form.get("money_rulebook") in money.RULEBOOKS:
+            set_setting("money_rulebook", request.form["money_rulebook"])
 
         color_preset = request.form.get("color_preset", "").strip()
         if color_preset in THEME_PRESETS:
             set_setting("color_preset", color_preset)
+
+        pin = request.form.get("judgedesk_admin_pin", "").strip()
+        if pin.isdigit() and len(pin) == 4:
+            set_setting("judgedesk_admin_pin", pin)
+        elif pin:
+            flash("The JudgeDesk admin PIN needs to be 4 digits, so it wasn't changed.")
+
+        # Kept in the library (it outlives this rodeo), see library.season_start.
+        season = request.form.get("season_start")
+        if season is not None:
+            try:
+                if season.strip():
+                    datetime.date.fromisoformat(season.strip())
+                lib = library.get_conn()
+                library.set_meta(lib, "season_start", season.strip())
+                lib.commit()
+                lib.close()
+            except ValueError:
+                flash("The season start isn't a date, so it wasn't changed.")
 
         xml_export.export_all()
         return redirect(url_for("settings"))
@@ -3876,7 +4447,20 @@ def settings():
         judge_qr_svg=_judge_qr_svg(),
         theme_presets=THEME_PRESETS,
         current_version=updater.get_current_version(),
+        season_start=_library_season(),
+        judgedesk_admin_pin=(get_setting("judgedesk_admin_pin", "") or "").strip() or judgedesk_server.DEFAULT_ADMIN_PIN,
+        judgedesk_url=_judgedesk_url(),
     )
+
+
+def _library_season():
+    try:
+        lib = library.get_conn()
+        value = library.season_start(lib)
+        lib.close()
+        return value
+    except sqlite3.Error:
+        return ""
 
 
 @app.route("/export-now", methods=["POST"])
@@ -3937,9 +4521,93 @@ def _archive_current_rodeo_if_any():
     return dest_path
 
 
+# Deleted saved rodeos go here first and are kept DELETED_KEEP_DAYS days
+# (Recover puts one back); each is renamed "<deleted time>__<original
+# name>" so the original name and the deletion time both survive.
+DELETED_RODEOS_DIR = os.path.join(SAVED_RODEOS_DIR, "deleted")
+DELETED_KEEP_DAYS = 30
+_DELETED_STAMP = "%Y%m%d-%H%M%S"
+
+
+def _deleted_rodeo_files(purge=True):
+    """Deleted saved rodeos, newest first: [{filename, label, deleted,
+    days_left}]. With purge, anything older than DELETED_KEEP_DAYS is
+    removed for good first."""
+    if not os.path.isdir(DELETED_RODEOS_DIR):
+        return []
+    now = datetime.datetime.now()
+    out = []
+    for fname in os.listdir(DELETED_RODEOS_DIR):
+        stamp, sep, original = fname.partition("__")
+        if not sep or not original.lower().endswith(".db"):
+            continue
+        try:
+            when = datetime.datetime.strptime(stamp, _DELETED_STAMP)
+        except ValueError:
+            continue
+        age = (now - when).days
+        if purge and age >= DELETED_KEEP_DAYS:
+            try:
+                os.remove(os.path.join(DELETED_RODEOS_DIR, fname))
+            except OSError:
+                pass
+            continue
+        label = re.sub(r"_backup_[\d-]+_\d+$", "", original[:-3]).replace("_", " ").strip() or original
+        out.append({"filename": fname, "label": label, "deleted": when.strftime("%b %d, %Y %I:%M %p"),
+                    "days_left": max(DELETED_KEEP_DAYS - age, 1), "when": when})
+    out.sort(key=lambda f: f["when"], reverse=True)
+    return out
+
+
 @app.route("/start")
 def start_page():
-    return render_template("start_rodeo.html", saved_rodeos=_saved_rodeo_files())
+    return render_template("start_rodeo.html", saved_rodeos=_saved_rodeo_files(),
+                           deleted_rodeos=_deleted_rodeo_files(), keep_days=DELETED_KEEP_DAYS,
+                           judgedesk_url=_judgedesk_url(), judgedesk_qr=_judge_qr_svg(_judgedesk_url()),
+                           judgedesk_ready=judgedesk is not None)
+
+
+@app.route("/start/delete", methods=["POST"])
+def start_delete_rodeo():
+    """Moves a saved rodeo into saved_rodeos/deleted (kept 30 days). Only
+    files in the saved list -- never the rodeo that's open, or the library."""
+    filename = os.path.basename(request.form.get("filename", ""))
+    path = os.path.join(SAVED_RODEOS_DIR, filename)
+    if not filename.lower().endswith(".db") or not os.path.isfile(path):
+        flash("That saved rodeo couldn't be found. It may already have been deleted.")
+        return redirect(url_for("start_page"))
+    os.makedirs(DELETED_RODEOS_DIR, exist_ok=True)
+    dest = os.path.join(DELETED_RODEOS_DIR, f"{datetime.datetime.now().strftime(_DELETED_STAMP)}__{filename}")
+    try:
+        shutil.move(path, dest)
+    except OSError as e:
+        flash(f"Couldn't delete it -- {e}")
+        return redirect(url_for("start_page"))
+    label = next((f["label"] for f in _deleted_rodeo_files(purge=False) if f["filename"] == os.path.basename(dest)), filename)
+    flash(f"Deleted {label}. It can be recovered for {DELETED_KEEP_DAYS} days.", "success")
+    return redirect(url_for("start_page"))
+
+
+@app.route("/start/recover", methods=["POST"])
+def start_recover_rodeo():
+    filename = os.path.basename(request.form.get("filename", ""))
+    path = os.path.join(DELETED_RODEOS_DIR, filename)
+    stamp, sep, original = filename.partition("__")
+    if not sep or not os.path.isfile(path):
+        flash("That deleted rodeo couldn't be found. It may have passed its 30 days.")
+        return redirect(url_for("start_page"))
+    dest = os.path.join(SAVED_RODEOS_DIR, original)
+    n = 2
+    while os.path.exists(dest):   # a saved rodeo with the same name came back meanwhile
+        dest = os.path.join(SAVED_RODEOS_DIR, f"{original[:-3]}_{n}.db")
+        n += 1
+    try:
+        shutil.move(path, dest)
+    except OSError as e:
+        flash(f"Couldn't recover it -- {e}")
+        return redirect(url_for("start_page"))
+    flash("Recovered. It's back in the Continue list.", "success")
+    return redirect(url_for("start_page"))
 
 
 @app.route("/start/new", methods=["POST"])
@@ -4196,16 +4864,21 @@ def _judge_url():
     return f"http://{ip}:5000/judge"
 
 
-def _judge_qr_svg():
-    """SVG QR code for the judge applet's URL, embedded directly in the
-    Settings page so a judge can just scan it on their own phone/tablet
-    instead of typing a LAN address by hand. Returns None if the LAN IP
-    couldn't be detected, or if the optional qrcode package isn't
-    installed (e.g. install.bat hasn't been rerun since this was added)
-    -- either way the page always shows the URL as plain, selectable
-    text too, so this is convenience on top of a working fallback, not
-    something the app depends on."""
-    url = _judge_url()
+def _judgedesk_url():
+    ip = local_lan_ip()
+    return f"http://{ip}:5000/judgedesk/" if ip else None
+
+
+def _judge_qr_svg(url=None):
+    """SVG QR code for the judge applet's URL (or the given one), embedded
+    directly in a page so a judge can just scan it on their own
+    phone/tablet instead of typing a LAN address by hand. Returns None if
+    the LAN IP couldn't be detected, or if the optional qrcode package
+    isn't installed (e.g. install.bat hasn't been rerun since this was
+    added) -- either way the page always shows the URL as plain,
+    selectable text too, so this is convenience on top of a working
+    fallback, not something the app depends on."""
+    url = url or _judge_url()
     if not url:
         return None
     try:
@@ -4255,6 +4928,7 @@ if __name__ == "__main__":
     print("This computer:      http://127.0.0.1:5000/")
     if lan_ip:
         print(f"Judges on this WiFi: http://{lan_ip}:5000/judge")
+        print(f"JudgeDesk:           http://{lan_ip}:5000/judgedesk/")
     else:
         print("Couldn't detect a LAN address -- judges' devices need this")
         print("computer's WiFi IP address (check your network settings)")

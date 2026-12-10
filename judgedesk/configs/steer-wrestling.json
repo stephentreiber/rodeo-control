@@ -1,0 +1,15 @@
+{
+  "id": "steer-wrestling",
+  "label": "Steer Wrestling",
+  "category": "timed",
+  "scoring": { "method": "penalty", "fields": [], "totalLabel": "Total Penalty" },
+  "stopwatch": { "enabled": false },
+  "flags": [
+    { "id": "barrier", "label": "+10 – BARRIER", "seconds": 10 },
+    { "id": "feetbeforescoreline", "label": "+10 – FEET BEFORE SCORELINE", "seconds": 10 },
+    { "id": "notime", "label": "NO TIME" },
+    { "id": "rerun", "label": "RERUN" }
+  ],
+  "overrides": { "notime": "NO TIME", "rerun": "RERUN" },
+  "primaryFlags": ["notime", "rerun"]
+}

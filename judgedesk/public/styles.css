@@ -1,0 +1,1061 @@
+/* ==========================================================================
+   JudgeDesk — merged design system (Claude Design export, July 2026)
+   True-black canvas, condensed display type above 26px, 96px touch targets,
+   outline-based elevation, three deliberate motifs (edge accent, bracket
+   corners, ghost digits). See DESIGN_SYSTEM.md for full rationale.
+   ========================================================================== */
+
+/* Self-hosted Barlow Condensed (Aug 20, 2026). This used to be a live
+   @import from Google Fonts, flagged even then as "preview only — ship a
+   local @font-face for production" — but that never actually happened
+   before real-device testing. On a locked-down network (or this sandbox's
+   own proxy, which has been silently blocking fonts.googleapis.com the
+   whole project — the exact "ERR_TUNNEL_CONNECTION_FAILED" console noise
+   dismissed throughout this project's testing as unrelated Playwright/
+   sandbox noise), the @import just fails, and every var(--font-display)
+   readout falls back to var(--font-system) — Roboto on Android, which is
+   NOT condensed and is wide enough to clip "19.0" behind the score
+   steppers' +/- buttons. Found by testers on a real Android phone.
+   Bundling the actual .woff2 files removes the network dependency (and the
+   Android/iOS inconsistency that came with only one platform's fallback
+   font differing from the other's) entirely — this now renders identically
+   everywhere, matching the PRD's "no network dependency" rule for real, not
+   just for the parts that happened to work in this sandbox's testing.
+   Files are the same OFL-1.1-licensed Barlow Condensed Google Fonts
+   distributes, pulled via the @fontsource/barlow-condensed npm package
+   (registry.npmjs.org, unlike fonts.googleapis.com, isn't blocked here). */
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("fonts/barlow-condensed-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("fonts/barlow-condensed-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("fonts/barlow-condensed-latin-800-normal.woff2") format("woff2");
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("fonts/barlow-condensed-latin-900-normal.woff2") format("woff2");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* ---- color (from judgedesk-tokens.css, Aug 2026 Claude Design export) ---- */
+  --bg: #000000;
+  --panel: #0d0f12;
+  --yellow: #ffcc00;
+  --green: #2ecc71;
+  --red: #e74c3c;
+  --orange: #ff8c1a;
+  --text: #f5f5f5;
+  --muted: #8a8f98;
+
+  --surface-sunken: #0b0d10;
+  --surface-control: #1c2026;
+  --surface-control-active: #22262c;
+  --surface-role-alt: #1c2430;
+  --surface-role-admin: #2a1f00;
+  --surface-danger-soft: #2a1414;
+  --surface-neutral-strong: #3a3f46;
+  --surface-queued: #2a1f00;
+
+  --border: #2a2f36;
+  --border-strong: #3a3f46;
+
+  --digit-ghost: #141619;
+
+  --on-yellow: #201800;
+  --on-green: #062910;
+  --on-red: #2b0a06;
+  --on-green-bar: #06210f;
+  --on-orange: #2a1400;
+
+  --accent: var(--yellow);
+  --success: var(--green);
+  --danger: var(--red);
+  --text-body: var(--text);
+  --text-muted: var(--muted);
+  --text-key: var(--yellow);
+  --surface-app: var(--bg);
+  --surface-card: var(--panel);
+  --surface-input: var(--surface-sunken);
+  --peer-pending: #333;
+  --peer-pending-border: #555;
+
+  /* ---- type ---- */
+  --font-system: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-body: var(--font-system);
+  --font-display: "Barlow Condensed", var(--font-system);
+
+  --size-display: 96px;
+  --size-pin: 48px;
+  --size-h1: 56px;
+  --size-h2-lg: 52px;
+  --size-h2: 48px;
+  --size-h2-sm: 30px;
+  --size-h3: 24px;
+  --size-h3-sm: 16px;
+  --size-body-lg: 18px;
+  --size-body: 16px;
+  --size-body-sm: 14px;
+  --size-label: 15px;
+  --size-label-sm: 13px;
+
+  --weight-regular: 400;
+  --weight-bold: 700;
+  --weight-heavy: 800;
+  --weight-black: 900;
+
+  --tracking-tight: -0.5px;
+  --tracking-title: 1px;
+  --tracking-caps: 1px;
+  --tracking-wide: 2px;
+  --tracking-pin: 12px;
+
+  --leading-display: 0.92;
+
+  /* ---- spacing / touch ---- */
+  --space-base: 8px;
+  --space-1: 6px;
+  --space-2: 10px;
+  --space-3: 12px;
+  --space-4: 14px;
+  --space-5: 16px;
+  --space-6: 20px;
+  --space-7: 26px;
+  --space-8: 32px;
+  --space-9: 40px;
+
+  /* ~1 inch on a 412 CSS px wide, 6-7in Android phone (the brief's spec,
+     not the 44px mobile-OS guideline) — gloved, wet, moving hands. */
+  --touch-min: 96px;
+  --touch-circular: 96px;
+  --touch-min-height: 96px;
+  --touch-secondary: 72px;
+  --device-width: 412px;
+  --screen-max: 412px;
+  --role-grid-max: 412px;
+  --keypad-max: 380px;
+
+  /* ---- radius ---- */
+  --radius-xs: 8px;
+  --radius-sm: 10px;
+  --radius-key: 12px;
+  --radius-md: 14px;
+  --radius-submit: 16px;
+  --radius-lg: 18px;
+  --radius-round: 50%;
+
+  /* ---- elevation (outline, not fill/shadow — invisible on OLED black in
+     sunlight; depth comes from a border, fill is reserved for active state) ---- */
+  --border-width: 2px;
+  --border-heavy: 3px;
+  --elevation-0: var(--bg);
+  --elevation-1: var(--panel);
+  --elevation-2: var(--surface-control);
+  --shadow-none: none;
+  --edge-accent: 4px solid var(--yellow);
+
+  /* ---- motion: deliberately near-absent. State changes are instantaneous;
+     the only feedback is an immediate fill swap on :active, no transform. ---- */
+  --duration-instant: 0ms;
+  --duration-press: 80ms;
+  --easing-press: linear;
+  --press-scale: 1;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  overscroll-behavior: none;
+}
+a { color: var(--yellow); text-decoration: none; font-weight: var(--weight-bold); }
+a:hover { color: #ffd633; }
+/* touch-action: manipulation (Aug 13) — the viewport meta tag's
+   user-scalable=no isn't fully reliable on its own for suppressing
+   double-tap-to-zoom on iOS Safari in every case, and every button here is
+   something a judge is expected to tap fast and repeatedly (the score
+   steppers especially). This tells the browser "single taps only, no
+   double-tap zoom, no zoom gesture" for every button specifically, rather
+   than disabling touch gestures document-wide. Also removes the ~300ms
+   tap-delay some browsers add while waiting to see if a second tap is
+   coming, as a side benefit. */
+button { font-family: inherit; touch-action: manipulation; }
+
+/* ---- connectivity banner: the only fixed element, always visible ---- */
+.conn-bar {
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  z-index: 100;
+  text-align: center;
+  padding: var(--space-2) 0;
+  font-weight: var(--weight-bold);
+  font-size: var(--size-body-sm);
+  letter-spacing: 0.5px;
+}
+.conn-online { background: var(--green); color: var(--on-green); }
+.conn-offline { background: var(--red); color: var(--on-red); }
+.conn-syncing { background: var(--yellow); color: var(--on-yellow); }
+
+.screen {
+  display: none;
+  min-height: 100vh;
+  padding: var(--space-9) var(--space-5) var(--space-5);
+}
+.screen.active { display: block; }
+
+/* ---- RoleLabel + RunWidget (Aug 12): the shared identity/status pattern
+   for every screen a device can land on (Judge, Secretary/Production,
+   Admin's Run screen). Before this, each screen had its own bespoke
+   header/readout and they drifted apart every time one got redesigned —
+   this is the one component instead, rendered identically everywhere by
+   renderRunWidgets() in app.js. A plain small role label up top (no
+   back-chevron/gear — EXIT at the bottom handles "change role", and the
+   widget itself is the way to Admin), then the widget: a WAITING (yellow),
+   ACTIVE (green), QUEUED (orange, judge-only), or NO EVENT STARTED (grey)
+   status, the event name, and the ride number. The status stripe is the
+   same solid white chip used by the Secretary/Production ride-slot widget
+   below (Aug 12) — one visual language for "status" across both
+   components, not two different treatments that happen to sit near each
+   other. ---- */
+.role-label {
+  text-align: center; margin: var(--space-6) 0 var(--space-4);
+  font-size: var(--size-body-sm); color: var(--text); text-transform: uppercase;
+  letter-spacing: var(--tracking-wide); font-weight: var(--weight-bold);
+}
+/* Oct 4, 2026: the device's own role needs to be unmissable once
+   picked — a judge glancing down should never wonder which seat this phone
+   is. Judge, viewer and (Oct 4 follow-up) Admin screens all use it. */
+.role-label.role-label-hero {
+  font-family: var(--font-display); font-size: var(--size-h2-lg);
+  font-weight: var(--weight-black); line-height: 1; letter-spacing: var(--tracking-title);
+  color: var(--text); margin: var(--space-6) 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 3px solid var(--text); border-radius: var(--radius-md);
+}
+.run-widget {
+  width: 100%; display: block; text-align: center;
+  padding: var(--space-4) var(--space-4); margin-bottom: var(--space-4);
+  border-radius: var(--radius-md); border: none;
+  background: var(--yellow); color: var(--on-yellow);
+}
+.run-widget-status {
+  display: inline-block; background: #fff; color: #000; max-width: 100%;
+  font-family: var(--font-body); font-size: var(--size-body-sm); font-weight: var(--weight-heavy);
+  font-style: italic; text-transform: uppercase; letter-spacing: 0.2px;
+  padding: 4px var(--space-3); border-radius: var(--radius-xs); margin-bottom: var(--space-3);
+}
+.run-widget-event {
+  font-family: var(--font-display); font-size: 20px; font-weight: var(--weight-heavy);
+  text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px;
+}
+.run-widget-number {
+  font-family: var(--font-display); font-size: 46px; font-weight: var(--weight-heavy);
+  text-transform: uppercase; letter-spacing: 0.5px; line-height: 1;
+}
+.run-widget.active { background: var(--green); color: var(--on-green); }
+/* SCORED (Aug 20, Admin's widget only — see isAdmin in renderRunWidgets()):
+   same green as .active, since visually it's the same "good, nothing
+   blocking" signal — only the status text itself changes from ACTIVE to
+   SCORED once every judge has actually submitted. Deliberately the same
+   color as .ride-slot-widget.scored below, so Admin's and Secretary's
+   screens use one consistent "this ride is done" language. */
+.run-widget.scored { background: var(--green); color: var(--on-green); }
+/* No event started yet (Aug 12): status stripe keeps its normal "waiting"
+   copy — only the main readout collapses to a single "NO EVENT STARTED"
+   line since there's no event name or ride number to show. */
+.run-widget.not-started { background: var(--surface-neutral-strong); color: var(--text); }
+.run-widget.not-started .run-widget-event { display: none; }
+.run-widget.not-started .run-widget-number { font-size: 20px; }
+/* Waiting (Aug 20): merges what used to be two different colors for the
+   same underlying situation — no ride live yet, or (Judge only) this
+   device already submitted the live one — into one orange "waiting on
+   Admin" treatment. Previously the pre-first-ride case fell through to
+   this file's default yellow .run-widget background and only the
+   post-submission case got this orange; collapsing them into a single
+   class is what let the widget simplify from 4 states down to 3. */
+.run-widget.waiting { background: var(--orange); color: var(--on-orange); }
+
+/* ---- Ride-slot pager (Aug 12, Secretary/Production only): browses any
+   declared ride, not just the live current one. A separate component from
+   .run-widget above rather than a modifier on it — this one adds prev/next
+   paging and a narrower card, so it needs its own layout, but its status
+   chip uses the exact same white-chip treatment as .run-widget-status
+   above for a single consistent "status" visual language. WAITING
+   (yellow) is a future ride; ACTIVE and SCORED share the same green — a
+   done ride doesn't need a visual downgrade, just a relabel — distinguished
+   only by the status chip's text. ---- */
+.slot-pager { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); }
+.slot-nav-btn {
+  /* touch-secondary rather than the full touch-circular used for score
+     steppers elsewhere — paging is a secondary interaction next to the
+     widget itself, and the widget needs the width back to keep its status
+     chip on one line. Still a large, glove-friendly target. */
+  width: var(--touch-secondary); height: var(--touch-secondary); flex-shrink: 0;
+  border-radius: var(--radius-round); border: var(--border-width) solid var(--border-strong);
+  background: var(--surface-control); color: var(--text); font-size: 26px; font-weight: var(--weight-heavy);
+}
+.slot-nav-btn:disabled { opacity: 0.3; }
+.ride-slot-widget {
+  flex: 1; min-width: 0; display: block; text-align: center;
+  padding: var(--space-4) var(--space-3); border: none; border-radius: var(--radius-md);
+  background: var(--surface-neutral-strong); color: var(--text);
+}
+.ride-slot-status {
+  display: inline-block; background: #fff; color: #000; max-width: 100%;
+  font-family: var(--font-body); font-size: var(--size-label-sm); font-weight: var(--weight-heavy);
+  font-style: italic; text-transform: uppercase; letter-spacing: 0.2px;
+  padding: 4px var(--space-2); border-radius: var(--radius-xs); margin-bottom: var(--space-3);
+}
+.ride-slot-event {
+  font-family: var(--font-display); font-size: 18px; font-weight: var(--weight-heavy);
+  text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px;
+}
+.ride-slot-number {
+  font-family: var(--font-display); font-size: 40px; font-weight: var(--weight-heavy);
+  text-transform: uppercase; letter-spacing: 0.5px; line-height: 1;
+}
+/* Waiting (Aug 20): now covers both "hasn't happened yet" and "happening
+   right now, judges still scoring" — from Secretary/Production's point of
+   view both are the same wait, on judges rather than on Admin (see
+   "WAITING FOR SCORES" in app.js, distinct from the Judge/Admin widget's
+   "WAITING FOR ADMIN"). A live-but-not-yet-scored ride used to get its own
+   green ACTIVE treatment, shared visually with SCORED — folding that into
+   this orange state is what simplifies the pager to the same 3-state shape
+   as the Judge/Admin widget above. */
+.ride-slot-widget.waiting { background: var(--orange); color: var(--on-orange); }
+.ride-slot-widget.scored { background: var(--green); color: var(--on-green); }
+.ride-slot-widget.not-started .ride-slot-event { display: none; }
+.ride-slot-widget.not-started .ride-slot-number { font-size: 20px; }
+
+.app-title {
+  font-family: var(--font-display);
+  font-weight: var(--weight-heavy);
+  font-size: var(--size-h1);
+  line-height: var(--leading-display);
+  text-align: center;
+  color: var(--yellow);
+  margin: var(--space-5) 0 0;
+  letter-spacing: var(--tracking-title);
+  text-transform: uppercase;
+}
+/* Optional rodeo logo (in place of .app-title) — replaces .app-title as the
+   welcome screen's identity mark for this rollout (see index.html). a tester
+   supplied the source PNG at 2x (446x250 actual px); displaying it at half
+   that — 223px wide, height:auto — is what keeps it crisp on a real
+   device's retina screen without shipping/rendering an oversized file for
+   a mark that only needs to read at this size. The asset's line art is
+   already white-on-transparent, so it drops straight onto this near-black
+   screen with no filter/invert needed. max-width is a belt-and-suspenders
+   clamp for narrower screens; width is the real sizing rule at or above
+   the 412px device width this app is designed around.
+   .app-title is kept (unused for now) rather than deleted — a future
+   rollout with no logo asset to work with is a one-line revert back to a
+   text title, same "kept for a one-line restore" pattern as
+   formatRideNumber()'s dropped "OF TOTAL" suffix in app.js. */
+.app-logo {
+  display: block;
+  width: 223px;
+  max-width: 68%;
+  height: auto;
+  margin: var(--space-7) auto 0;
+}
+.subtitle {
+  text-align: center;
+  color: var(--muted);
+  margin-bottom: var(--space-6);
+  font-size: var(--size-body);
+}
+.app-byline {
+  text-align: center;
+  color: var(--muted);
+  margin: var(--space-8) 0 0;
+  font-size: var(--size-label-sm);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  font-weight: var(--weight-bold);
+}
+
+/* ---- role select ---- */
+.role-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4);
+  max-width: var(--device-width);
+  margin: 0 auto;
+}
+.role-btn {
+  min-height: var(--touch-min);
+  padding: var(--space-6) var(--space-2);
+  font-family: var(--font-display);
+  font-size: var(--size-h3);
+  font-weight: var(--weight-heavy);
+  letter-spacing: var(--tracking-title);
+  text-transform: uppercase;
+  border-radius: var(--radius-md);
+  border: var(--border-width) solid var(--border);
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+.role-btn:active { background: var(--surface-control-active); }
+.role-btn-alt { background: var(--surface-role-alt); }
+/* Six viewer positions (Sept 1, 2026) means the role grid is now denser —
+   Secretary/Production1/Production2/Announcer1/Announcer2/Timers all share
+   the same alt treatment as the old two-role set, just smaller font so a
+   longer label ("ANNOUNCER 1") still fits one line at this grid width. */
+.role-btn-alt.role-btn-compact { font-size: 19px; }
+
+/* ---- admin PIN: PinKeypad. Filled-dash display, never digits — the one
+   password-like interaction in the app, so it gets the same "no digit ever
+   shown" treatment a real PIN pad would. ---- */
+#screen-pin { text-align: center; }
+.pin-display { display: flex; justify-content: center; gap: var(--space-6); margin: var(--space-8) 0 var(--space-6); }
+.pin-dash { width: 36px; height: 8px; border-radius: 2px; background: var(--surface-neutral-strong); }
+.pin-dash.filled { background: var(--yellow); }
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-3);
+  max-width: var(--keypad-max);
+  margin: var(--space-3) auto 0;
+}
+.key {
+  padding: var(--space-7) 0;
+  font-size: var(--size-h2-sm);
+  font-weight: var(--weight-bold);
+  font-family: var(--font-body);
+  border-radius: var(--radius-key);
+  border: none;
+  background: var(--panel);
+  color: var(--text);
+}
+.key-clear, .key-back { font-size: var(--size-body-lg); background: var(--surface-danger-soft); color: var(--red); }
+.error-text { color: var(--red); font-weight: var(--weight-bold); min-height: 24px; font-size: var(--size-body); }
+
+/* ---- admin panel ---- */
+.admin-block {
+  background: var(--panel);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+  margin-bottom: var(--space-4);
+}
+.admin-block h3 {
+  margin: 0 0 var(--space-4);
+  color: var(--yellow);
+  font-size: var(--size-h3-sm);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-wide);
+  font-weight: var(--weight-heavy);
+}
+/* ---- OptionToggle: single-select buttons for Judge Mode and Event. Judge
+   Mode is a 2-up OptionRow; the Event picker is a 1-column OptionRow per
+   family, grouped by each config's own category (see #eventGroups in
+   app.js) — never a hardcoded per-event list. ---- */
+.btn-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--space-3); }
+.event-list { display: grid; grid-template-columns: 1fr; gap: var(--space-3); }
+.opt-btn {
+  min-height: var(--touch-min);
+  padding: var(--space-4) var(--space-3);
+  font-size: 19px;
+  font-weight: var(--weight-bold);
+  font-family: var(--font-body);
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--border);
+  background: var(--surface-control);
+  color: var(--text);
+}
+.opt-btn.selected { background: var(--yellow); color: var(--on-yellow); border-color: var(--yellow); }
+/* Full-width variant of .opt-btn (Aug 13): for a button that's the only
+   thing on its row and should span it — FINISH on the Riders screen, and
+   START NEXT RUN (deliberately plain/neutral here, not the yellow
+   .admin-start-run-btn treatment — see the comment by #setRunBtn in
+   index.html for why). Kept as a separate class rather than baking width
+   into .opt-btn itself, since most .opt-btn uses (Judge Mode, Event Type)
+   are intentionally content-width grid cells. */
+.full-width-btn { width: 100%; min-height: var(--touch-min); }
+/* Warn-not-block on Start Run (see setStartRunArmed in app.js): if judges
+   haven't all submitted the current ride, the first tap arms a warning
+   instead of advancing — same red two-tap language as .reset-btn.armed and
+   .admin-end-event-btn.armed. Scoped to the ID since FINISH never arms. */
+#setRunBtn.armed {
+  background: var(--surface-danger-soft); color: var(--red); border-color: var(--red);
+  font-size: 17px; letter-spacing: 0.2px;
+}
+
+/* ---- Contextual admin action button (Aug 20): shown on the Judge and
+   Secretary/Production screens, not just Admin's own — see
+   performContextualAction/renderContextualActionButtons in app.js. Same
+   neutral, secondary-emphasis treatment as .back-btn rather than being
+   colored to match the widget above it — same "two adjacent bright colors
+   read as one blob" reasoning as .full-width-btn/#setRunBtn above. The
+   armed state (missing-submissions warning) reuses the same red two-tap
+   language as every other guarded action in the app. ---- */
+.admin-quick-action-btn {
+  /* Aug 20: bumped from --space-4 to --space-6 — on the Judge screen this
+     button sits directly above the scoring section, and the tighter gap
+     read as the two being one related group rather than two separate
+     things (same "give it room to breathe" fix as .role-label's own
+     margin-top elsewhere in this file). */
+  width: 100%; min-height: var(--touch-secondary); margin-bottom: var(--space-6);
+  font-size: 17px; font-weight: var(--weight-heavy); font-family: var(--font-body);
+  letter-spacing: 0.3px; text-transform: uppercase;
+  border-radius: var(--radius-sm); border: var(--border-width) solid var(--border-strong);
+  background: var(--surface-control); color: var(--text);
+}
+.admin-quick-action-btn.armed {
+  background: var(--surface-danger-soft); color: var(--red); border-color: var(--red);
+  font-size: 15px; letter-spacing: 0.2px;
+}
+
+/* ---- PairingRow: one per active role, device name + live connection state.
+   Border goes green only once a device is both paired and online — a stray
+   green tint on an unpaired slot would misreport at-a-glance setup status. ---- */
+.pairing-list { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-2); }
+.pairing-row {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  min-height: var(--touch-secondary); padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm); background: var(--surface-control);
+  border: var(--border-width) solid var(--border);
+}
+.pairing-row.online { border-color: var(--green); }
+.pairing-row-id { min-width: 0; }
+.pairing-row-role { font-size: var(--size-body-lg); font-weight: var(--weight-heavy); }
+.pairing-row-device { font-size: var(--size-body-sm); color: var(--muted); margin-top: 2px; }
+.pairing-row-state { font-size: var(--size-body); font-weight: var(--weight-heavy); color: var(--red); white-space: nowrap; }
+.pairing-row-state.connected { color: var(--green); }
+
+/* ---- Admin primary CTA: the one bright, filled action on a given Admin
+   screen. Aug 13: this is now START NEW EVENT on Landing ONLY — START NEXT
+   RUN was deliberately moved off this yellow treatment (see
+   .full-width-btn / #setRunBtn.armed above) once a yellow button sitting
+   directly under the Run screen's yellow "WAITING" widget started reading
+   as one blob instead of two distinct things. Landing has no widget above
+   it, so the yellow-CTA pattern still earns its keep there. ---- */
+.admin-start-run-btn {
+  width: 100%; min-height: var(--touch-min);
+  font-size: 22px; background: var(--yellow); color: var(--on-yellow); border-color: var(--yellow);
+}
+/* End Event: a deliberate, lower-emphasis exit from the run loop back to
+   Landing — same muted secondary treatment as .back-btn elsewhere. Paired
+   2-up with EDIT NUMBER OF RIDERS as of Aug 13 (see .admin-run-actions
+   below), so it no longer needs its own top-margin override — both sit in
+   the same row, evenly spaced from Start Run above by .back-btn's own
+   margin-top. Two-tap guarded (see app.js): same red-warning armed state
+   as .reset-btn.armed, since ending the event is a real state change. */
+.admin-end-event-btn.armed { border-color: var(--red); background: var(--surface-danger-soft); color: var(--red); }
+/* EDIT NUMBER OF RIDERS + END EVENT, paired 2-up (Aug 13) rather than two
+   full-width rows — neither is this screen's primary action, so they share
+   a row the same way Judge Mode's two options do. margin-bottom opens up
+   the gap asked for in testing before the Devices block below. */
+.admin-run-actions { margin-bottom: var(--space-6); }
+.text-input {
+  width: 100%; padding: var(--space-4); margin-bottom: var(--space-3); font-size: var(--size-body);
+  border-radius: var(--radius-sm); border: var(--border-width) solid var(--border-strong);
+  background: var(--surface-sunken); color: var(--text);
+}
+.back-btn {
+  width: 100%; margin-top: var(--space-6); min-height: var(--touch-secondary);
+  font-size: var(--size-body); font-weight: var(--weight-bold);
+  border-radius: var(--radius-sm); border: var(--border-width) solid var(--border-strong);
+  background: transparent; color: var(--muted);
+}
+.small-back { margin-top: var(--space-8); }
+
+/* ---- Score Entry Mode (Sept 1, 2026): new Admin wizard screen, right
+   after Event Type. Same OptionRow pattern as Judge Mode — tap commits and
+   advances immediately, never pre-selected. ---- */
+.score-mode-hint { color: var(--muted); font-size: var(--size-body-sm); margin: 0 0 var(--space-4); line-height: 1.4; }
+
+/* ---- Ride history (Sept 1, 2026): Admin's own scrollable log of past
+   rides this event, full per-judge breakdown. Reuses .judge-row's visual
+   language (the Secretary/Production breakdown) so a history entry reads
+   as "the same kind of thing" rather than a third visual style. ---- */
+.history-list { max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-3); }
+.history-entry {
+  background: var(--panel); border: var(--border-width) solid var(--border);
+  border-left: var(--edge-accent); border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  padding: var(--space-4);
+}
+.history-entry.disqualifying { border-left: 4px solid var(--red); }
+.history-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); margin-bottom: var(--space-2); }
+.history-ride { font-family: var(--font-display); font-weight: var(--weight-heavy); font-size: 22px; text-transform: uppercase; }
+.history-official { font-family: var(--font-display); font-size: 28px; font-weight: var(--weight-heavy); color: var(--yellow); }
+.history-official.disqualifying { color: var(--red); font-size: 18px; text-transform: uppercase; }
+.history-judges { display: flex; flex-wrap: wrap; gap: var(--space-4); font-size: var(--size-body-sm); color: var(--muted); }
+.history-judges b { color: var(--text); font-variant-numeric: tabular-nums; }
+.history-empty { color: var(--muted); font-size: var(--size-body-sm); text-align: center; padding: var(--space-4) 0; }
+
+/* ---- judge screen: timer/score tabs (roughstock only). SegmentedTabs:
+   inactive is transparent (outline on black), never filled — fill is
+   reserved for the active state across the whole system. ---- */
+.judge-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--space-3); margin-bottom: var(--space-3); }
+.judge-tab {
+  min-height: var(--touch-secondary);
+  padding: var(--space-3) var(--space-2);
+  border-radius: var(--radius-md); border: var(--border-width) solid var(--border-strong);
+  background: transparent; color: var(--muted);
+  font-family: var(--font-display); font-size: 28px; font-weight: var(--weight-heavy);
+  letter-spacing: var(--tracking-title); text-transform: uppercase; line-height: 1;
+}
+.judge-tab.active { background: var(--yellow); color: var(--on-yellow); border-color: var(--yellow); }
+
+/* ---- stopwatch: bracket corners (viewfinder motif) + ghost digits ---- */
+.stopwatch-wrap {
+  position: relative;
+  background: var(--panel);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  text-align: center;
+  margin: var(--space-3) 0;
+}
+.stopwatch-wrap.qualified { border-color: var(--green); }
+.sw-corner {
+  position: absolute; width: 14px; height: 14px;
+  border-color: var(--yellow); border-style: solid; border-width: 0;
+}
+.sw-corner-tl { top: -2px; left: -2px; border-top-width: var(--border-heavy); border-left-width: var(--border-heavy); border-top-left-radius: var(--radius-lg); }
+.sw-corner-tr { top: -2px; right: -2px; border-top-width: var(--border-heavy); border-right-width: var(--border-heavy); border-top-right-radius: var(--radius-lg); }
+.sw-corner-bl { bottom: -2px; left: -2px; border-bottom-width: var(--border-heavy); border-left-width: var(--border-heavy); border-bottom-left-radius: var(--radius-lg); }
+.sw-corner-br { bottom: -2px; right: -2px; border-bottom-width: var(--border-heavy); border-right-width: var(--border-heavy); border-bottom-right-radius: var(--radius-lg); }
+
+.stopwatch-label {
+  color: var(--muted); font-size: var(--size-body); letter-spacing: var(--tracking-wide);
+  text-transform: uppercase; font-weight: var(--weight-bold);
+}
+.stopwatch-digits { position: relative; margin: 2px 0 var(--space-3); }
+.stopwatch-ghost, .stopwatch-live {
+  font-family: var(--font-display); font-size: var(--size-display); font-weight: var(--weight-heavy);
+  font-variant-numeric: tabular-nums; line-height: var(--leading-display); letter-spacing: var(--tracking-tight);
+}
+.stopwatch-ghost { color: var(--digit-ghost); }
+.stopwatch-live { position: absolute; inset: 0; color: var(--yellow); }
+
+.qual-banner {
+  background: var(--green); color: var(--on-green); font-family: var(--font-display); font-weight: var(--weight-heavy);
+  border-radius: var(--radius-xs); padding: var(--space-2); margin-bottom: var(--space-3);
+  font-size: 26px; letter-spacing: var(--tracking-title); text-transform: uppercase;
+}
+.stopwatch-controls { display: flex; gap: var(--space-3); }
+.sw-btn {
+  flex: 1; min-height: var(--touch-min); padding: var(--space-5) 0;
+  font-family: var(--font-display); font-size: var(--size-h2-sm); font-weight: var(--weight-heavy);
+  letter-spacing: var(--tracking-title); border-radius: var(--radius-key); border: none;
+}
+.sw-btn:disabled { opacity: 0.35; }
+.sw-toggle { background: var(--green); color: var(--on-green); }
+.sw-toggle.running { background: var(--red); color: var(--on-red); }
+.sw-reset { background: var(--surface-neutral-strong); color: var(--text); }
+
+/* ---- score fields: ScoreCard > ScoreStepper × N > ScoreTotal. The label sits
+   inside the control row, stacked over the value between the two 96px
+   circles, not on its own line — the only height left to recover on a
+   one-screen, no-scroll layout. ---- */
+.score-fields { background: var(--panel); border: var(--border-width) solid var(--border); border-radius: var(--radius-lg); padding: var(--space-4); margin-bottom: var(--space-3); }
+.score-field { margin-bottom: var(--space-3); }
+.stepper { display: flex; align-items: center; gap: var(--space-3); }
+.stepper-center { flex: 1; min-width: 0; text-align: center; }
+.score-label {
+  font-size: var(--size-label-sm); color: var(--muted);
+  text-transform: uppercase; letter-spacing: var(--tracking-caps); font-weight: var(--weight-bold);
+  line-height: 1.1;
+}
+.step-btn {
+  width: var(--touch-circular); height: var(--touch-circular); flex-shrink: 0;
+  font-size: 44px; font-weight: var(--weight-heavy); line-height: 1;
+  border-radius: 50%; border: var(--border-width) solid var(--border);
+  background: var(--surface-control); color: var(--yellow);
+}
+.score-value {
+  font-family: var(--font-display); font-size: 56px;
+  font-weight: var(--weight-heavy); font-variant-numeric: tabular-nums; line-height: var(--leading-display);
+}
+.total-row {
+  display: flex; justify-content: space-between; align-items: center;
+  border-top: var(--border-width) solid var(--border); padding-top: var(--space-3); margin-top: var(--space-1);
+}
+.total-label { color: var(--muted); font-size: var(--size-body-sm); text-transform: uppercase; letter-spacing: var(--tracking-wide); font-weight: var(--weight-heavy); }
+.total-value { font-family: var(--font-display); font-size: 44px; font-weight: var(--weight-heavy); color: var(--yellow); font-variant-numeric: tabular-nums; line-height: var(--leading-display); }
+
+/* ---- Timed-event penalty screen (Sept 1, 2026): no score card, no
+   stopwatch — just the event's flag grid (below) plus a live-summed Total
+   Penalty readout, same visual weight as roughstock's .total-row so the
+   two event families still feel like one app. ---- */
+.penalty-total-row {
+  display: flex; justify-content: space-between; align-items: center;
+  background: var(--panel); border: var(--border-width) solid var(--border); border-radius: var(--radius-lg);
+  padding: var(--space-4) var(--space-5); margin-bottom: var(--space-3);
+}
+.penalty-total-label { color: var(--muted); font-size: var(--size-body-sm); text-transform: uppercase; letter-spacing: var(--tracking-wide); font-weight: var(--weight-heavy); }
+.penalty-total-value { font-family: var(--font-display); font-size: 44px; font-weight: var(--weight-heavy); color: var(--yellow); font-variant-numeric: tabular-nums; line-height: var(--leading-display); }
+.penalty-total-value.zero { color: var(--muted); }
+
+/* ---- official result override (RE-RIDE, NO SCORE, NO TIME, RERUN, DQ...):
+   replaces the numeric total, never sits alongside it silently — EXCEPT
+   RE-RIDE (Sept 2, 2026, see hasScoreVisibleFlag in app.js), where a real
+   score does exist and the rider needs to see it. ---- */
+.official-result-banner {
+  border-left: 4px solid var(--red);
+  background: var(--surface-danger-soft);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  padding: var(--space-4);
+  margin-bottom: var(--space-3);
+  font-family: var(--font-display);
+  font-weight: var(--weight-heavy);
+  font-size: var(--size-h3);
+  letter-spacing: var(--tracking-title);
+  color: var(--red);
+  text-transform: uppercase;
+}
+/* Re-ride score visibility (Sept 2, 2026): a short second line under the
+   red override text, clarifying that the score below still counts —
+   without this, a judge could reasonably read a big red "OFFICIAL RESULT:
+   RE-RIDE" banner as "the score doesn't matter" and skip entering one,
+   which is backwards: the rider needs to see that score to decide whether
+   to keep it or take the re-ride. Deliberately not shouty like the line
+   above it — body font, no caps, muted-on-red rather than solid red. */
+.official-result-hint {
+  font-family: var(--font-body);
+  font-weight: var(--weight-regular);
+  font-size: var(--size-body-sm);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text);
+  margin-top: var(--space-2);
+}
+
+/* ---- promoted (primary) flags: the event's primaryFlags on screen at one
+   touch — the calls that decide a run rather than adjust it. Same FlagGrid
+   as the collapsed panel, just never hidden. ---- */
+#primaryFlagGrid { margin-bottom: var(--space-3); }
+
+/* ---- PenaltyDisclosure + ResetButton: one shared secondary-height row.
+   Penalties are the exception, not the routine, so they collapse behind a
+   trigger that turns red with a count badge when raised — collapsed must
+   never mean hidden. Reset is two-tap guarded (see .reset-btn.armed). ---- */
+.penalty-reset-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); margin-bottom: var(--space-3); }
+.penalty-disclosure-btn {
+  min-height: var(--touch-secondary); padding: var(--space-4) var(--space-5);
+  display: flex; align-items: center; justify-content: center; gap: var(--space-3);
+  font-size: 20px; font-weight: var(--weight-heavy); font-family: var(--font-body);
+  letter-spacing: var(--tracking-caps);
+  border-radius: var(--radius-key); border: var(--border-width) solid var(--border-strong);
+  background: transparent; color: var(--muted);
+}
+.penalty-disclosure-btn.flagged { border-color: var(--red); color: var(--red); }
+.penalty-badge {
+  background: var(--red); color: var(--on-red); border-radius: var(--radius-round);
+  min-width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: var(--size-body-sm); font-weight: var(--weight-black);
+}
+.reset-btn {
+  min-height: var(--touch-secondary); padding: var(--space-4) var(--space-5);
+  font-size: 20px; font-weight: var(--weight-heavy); font-family: var(--font-body);
+  letter-spacing: var(--tracking-caps);
+  border-radius: var(--radius-key); border: var(--border-width) solid var(--border-strong);
+  background: transparent; color: var(--muted);
+}
+.reset-btn.armed { border-color: var(--red); background: var(--surface-danger-soft); color: var(--red); }
+
+/* ---- penalty collapsible panel: the remaining (non-promoted) flags, one
+   deliberate touch away from the +PENALTY trigger above. ---- */
+.penalty-panel {
+  background: var(--panel); border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-lg); padding: var(--space-4); margin-bottom: var(--space-3);
+}
+
+/* ---- FlagToggle / FlagGrid: two-column grid, 96px min target on both axes.
+   A trailing odd flag spans full width so the grid never ends with a hole. ---- */
+.flag-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); margin-bottom: var(--space-5); }
+.flag-btn {
+  width: 100%; min-height: var(--touch-min); padding: var(--space-3) var(--space-3);
+  font-size: 19px; line-height: 1.15; letter-spacing: 0.3px; text-wrap: balance;
+  font-weight: var(--weight-heavy); font-family: var(--font-body);
+  border-radius: var(--radius-key); border: var(--border-width) solid var(--border-strong);
+  background: transparent; color: var(--text); text-align: center;
+}
+.flag-btn.active { background: var(--red); border-color: var(--red); color: var(--on-red); }
+.flag-grid .flag-btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+
+.submit-btn {
+  width: 100%; padding: var(--space-7) 0; min-height: var(--touch-min);
+  font-family: var(--font-display); font-size: var(--size-h2-sm); font-weight: var(--weight-black);
+  border-radius: var(--radius-submit); border: none; background: var(--yellow); color: var(--on-yellow);
+  letter-spacing: var(--tracking-title); text-transform: uppercase;
+}
+.submit-btn:disabled { opacity: 0.4; }
+.submitted-banner { text-align: center; margin-top: var(--space-4); font-size: var(--size-h3-sm); font-weight: var(--weight-heavy); color: var(--green); }
+
+/* ---- Submitted screen: a judge's confirmation stop between one rider and
+   the next. EDIT SCORE is the correction path (outlined, secondary); NEXT
+   RIDER is the forward path (filled, same treatment as SUBMIT). ---- */
+#screen-submitted.active { display: flex; flex-direction: column; }
+.submitted-hero { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.submitted-check {
+  width: var(--touch-min); height: var(--touch-min); border-radius: 50%;
+  background: var(--green); color: var(--on-green);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 44px; font-weight: var(--weight-black); margin-bottom: var(--space-6);
+}
+.submitted-title {
+  font-family: var(--font-display); font-size: var(--size-h1); font-weight: var(--weight-heavy);
+  color: var(--text); text-transform: uppercase; letter-spacing: var(--tracking-title);
+}
+.submitted-summary {
+  font-family: var(--font-display); font-size: 56px; font-weight: var(--weight-heavy);
+  color: var(--yellow); font-variant-numeric: tabular-nums; letter-spacing: var(--tracking-tight);
+  margin-top: var(--space-3);
+}
+.submitted-summary.flagged { color: var(--red); font-size: var(--size-h2); text-transform: uppercase; }
+/* Re-ride score visibility (Sept 2, 2026): the second line under a flagged
+   RE-RIDE summary — the actual score, in the normal yellow/tabular-nums
+   treatment, sitting below the red override text. Its own block display so
+   it reliably lands on a new line regardless of the override text's length. */
+.submitted-summary-score {
+  display: block; color: var(--yellow); font-size: var(--size-h2-sm);
+  text-transform: none; letter-spacing: var(--tracking-tight); margin-top: var(--space-2);
+}
+#editScoreBtn { width: 100%; margin-bottom: var(--space-3); }
+#nextRiderBtn { width: 100%; }
+
+.hidden { display: none !important; }
+
+/* ---- secretary / production ---- */
+/* RunHeader was retired Aug 12 — Secretary/Production's identity + ride
+   number is now the shared RunWidget (see near the top of this file),
+   same component Judge and Admin use. ---- */
+
+.breakdown-label {
+  font-size: var(--size-body-sm); color: var(--muted); text-transform: uppercase;
+  letter-spacing: var(--tracking-wide); font-weight: var(--weight-heavy); margin-bottom: var(--space-3);
+}
+
+/* ---- OfficialTotal: the largest element on the screen — 76px, so a
+   secretary never has to squint at the one number that leaves the room. ---- */
+.official-total {
+  border: var(--border-width) solid var(--border);
+  border-left: 4px solid var(--border-strong);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  background: var(--panel);
+  padding: var(--space-5);
+  margin: var(--space-5) 0;
+}
+.official-total.ready { border-color: var(--yellow); border-left-color: var(--yellow); }
+.official-total.blocked { border-color: var(--red); border-left-color: var(--red); }
+.ot-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--space-3); }
+.ot-label { font-size: var(--size-body); color: var(--muted); text-transform: uppercase; letter-spacing: var(--tracking-wide); font-weight: var(--weight-heavy); }
+.ot-value { font-family: var(--font-display); font-size: 76px; font-weight: var(--weight-heavy); color: var(--yellow); font-variant-numeric: tabular-nums; letter-spacing: var(--tracking-tight); line-height: var(--leading-display); }
+.ot-value.blocked { color: var(--red); font-size: 38px; text-transform: uppercase; }
+.ot-value.disagreement { font-size: 30px; text-transform: uppercase; letter-spacing: 0.5px; }
+.ot-muted { font-size: 20px; font-weight: var(--weight-heavy); color: var(--muted); }
+.ot-unit { font-size: var(--size-body-lg); font-weight: var(--weight-bold); color: var(--muted); margin-left: var(--space-2); }
+.ot-detail { margin-top: var(--space-2); font-size: var(--size-body-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.judge-table { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
+.judge-row {
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+}
+.judge-row.pending { background: transparent; border: var(--border-width) dashed var(--border); }
+.judge-row.filled {
+  background: var(--panel); border: var(--border-width) solid var(--border);
+  border-left: var(--edge-accent); border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+.judge-row.filled.disqualifying { border-left: 4px solid var(--red); }
+/* Entering Score… (Sept 1, 2026): a third row state, between pending and
+   filled — the judge has started interacting but hasn't submitted yet.
+   Orange, matching the app's existing "in progress, nothing final yet"
+   language (.run-widget.waiting, .ride-slot-widget.waiting) rather than
+   inventing a new color for "in progress." */
+.judge-row.editing { background: var(--surface-queued); border: var(--border-width) solid var(--orange); border-left: 4px solid var(--orange); border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+.judge-row.editing .jr-name { color: var(--orange); }
+.jr-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); }
+.jr-name { font-family: var(--font-display); font-weight: var(--weight-heavy); font-size: 28px; text-transform: uppercase; letter-spacing: 0.5px; }
+.judge-row.pending .jr-name { color: var(--muted); }
+.jr-detail { color: var(--muted); font-size: var(--size-body); margin-top: 4px; }
+.jr-detail.editing-detail { color: var(--orange); font-weight: var(--weight-heavy); font-style: italic; }
+.jr-total { font-family: var(--font-display); font-size: var(--size-h2-lg); font-weight: var(--weight-heavy); color: var(--yellow); font-variant-numeric: tabular-nums; line-height: var(--leading-display); }
+.jr-total.disqualifying { color: var(--red); font-size: 32px; text-transform: uppercase; letter-spacing: 0.5px; }
+.jr-total.submitted-only { font-size: 20px; color: var(--green); }
+.jr-unit { font-size: var(--size-body); font-weight: var(--weight-bold); color: var(--muted); }
+/* Re-ride score visibility (Sept 2, 2026): wraps the disqualifying flag
+   text (.jr-total.disqualifying) and the real score (.jr-total-secondary)
+   as one flex item on the right of .jr-head, stacked in a column — .jr-head
+   itself only expects two direct children (name, headRight), so without
+   this wrapper the two total lines would become two extra flex items and
+   .jr-head's space-between would spread all three across the row instead
+   of keeping the score grouped under the flag text. */
+.jr-total-group { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.jr-total-secondary { font-family: var(--font-display); font-size: var(--size-h3); font-weight: var(--weight-heavy); color: var(--yellow); font-variant-numeric: tabular-nums; line-height: var(--leading-display); }
+.jr-breakdown { display: flex; gap: var(--space-6); margin-top: var(--space-3); padding-top: var(--space-3); border-top: var(--border-width) solid var(--border); }
+.jr-breakdown-item .jr-b-label { color: var(--muted); font-size: var(--size-label-sm); text-transform: uppercase; letter-spacing: var(--tracking-caps); font-weight: var(--weight-bold); }
+.jr-breakdown-item .jr-b-value { font-family: var(--font-display); font-size: var(--size-h2-sm); font-weight: var(--weight-heavy); font-variant-numeric: tabular-nums; line-height: var(--leading-display); }
+.jr-flags { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-3); }
+.jr-flag-pill { font-size: var(--size-body-sm); font-weight: var(--weight-heavy); color: var(--red); border: var(--border-width) solid var(--red); border-radius: var(--radius-xs); padding: 2px 8px; letter-spacing: 0.5px; }
+
+@media (min-width: 700px) {
+  .screen { max-width: 640px; margin: 0 auto; }
+}
+
+/* ---- Past-ride breakdown (Sept 30, 2026): viewer roles paging back to an
+   earlier ride. Visibly different from the live ride so nobody reads or
+   transcribes an old score by mistake. ---- */
+.past-ride-label {
+  display: inline-block; margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-4); border-radius: 999px;
+  border: var(--border-width) solid var(--border-strong); color: var(--muted);
+  font-size: var(--size-body-sm); font-weight: var(--weight-heavy);
+  letter-spacing: var(--tracking-caps); text-transform: uppercase;
+}
+.past-breakdown .official-total.ready { border-color: var(--border-strong); border-left-color: var(--muted); }
+.past-breakdown .ot-value { color: var(--text); }
+.past-breakdown .jr-total:not(.disqualifying) { color: var(--text); }
+.past-breakdown .judge-row.filled:not(.disqualifying) { border-left-color: var(--muted); }
+
+/* ---- Judge waiting card (Sept 30, 2026): replaces the scoring area while a
+   judge has nothing to score (no ride live, or already submitted it). ---- */
+.judge-waiting-card {
+  background: var(--panel); border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-lg); padding: var(--space-6) var(--space-5);
+  text-align: center; margin-bottom: var(--space-4);
+}
+.jw-submitted { margin-bottom: var(--space-4); }
+.jw-check { font-size: 44px; color: var(--green); line-height: 1; }
+.jw-submitted-title {
+  margin-top: var(--space-2); font-size: var(--size-body); font-weight: var(--weight-heavy);
+  letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--green);
+}
+.jw-submitted-value {
+  font-family: var(--font-display); font-size: 64px; font-weight: var(--weight-heavy);
+  color: var(--text); font-variant-numeric: tabular-nums; line-height: var(--leading-display);
+  margin-top: var(--space-2);
+}
+.jw-submitted-value.flagged { color: var(--red); font-size: 44px; }
+.jw-message { font-size: var(--size-body-lg); color: var(--muted); line-height: 1.35; }
+#waitingEditBtn { margin-top: var(--space-5); }
+
+/* ---- Submitting state (Sept 30, 2026): a deliberate ~1s "SUBMITTING…"
+   beat on the SUBMIT button (an artificial wait — the score itself is sent
+   instantly; only the judge's confirmation waits for the server's ack AND a
+   1s minimum). A yellow fill sweeps across the button while it runs. ---- */
+.submit-btn.submitting { position: relative; overflow: hidden; background: #6b5600; color: var(--on-yellow); opacity: 1; }
+.submit-btn.submitting::before {
+  content: ''; position: absolute; inset: 0; width: 0; background: var(--yellow);
+  animation: submit-fill 1s ease-out forwards;
+}
+.submit-btn.submitting .submit-btn-label { position: relative; }
+@keyframes submit-fill { from { width: 0; } to { width: 100%; } }
+#judgeScoringArea.submit-locked { pointer-events: none; }
+#judgeScoringArea.submit-locked .score-fields,
+#judgeScoringArea.submit-locked .flag-grid,
+#judgeScoringArea.submit-locked .penalty-reset-row { opacity: 0.55; transition: opacity 0.2s; }
+/* ✔ pops in once the submission is confirmed. */
+.submitted-check.pop { animation: check-pop 0.35s cubic-bezier(.2,1.6,.4,1) both; }
+@keyframes check-pop { from { transform: scale(0.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+/* Not confirmed (offline): queued on this device, orange instead of green. */
+.submitted-check.queued { background: var(--orange); color: #201000; }
+.submitted-note { margin-top: var(--space-4); color: var(--orange); font-size: var(--size-body); line-height: 1.35; max-width: 320px; }
+@media (prefers-reduced-motion: reduce) {
+  .submit-btn.submitting::before { animation-duration: 0.01s; }
+  .submitted-check.pop { animation: none; }
+}
+
+/* ---- Oct 4, 2026: NO SCORE / RE-RIDE scoring changes ----
+   NO SCORE locks the rider stepper at 0 (stock stays live); RE-RIDE no
+   longer blocks the Official Total, it just tags the judge(s) who flagged it. */
+#riderField.locked .score-value { color: var(--muted); }
+#riderField.locked .step-btn { opacity: 0.3; }
+.score-locked-note {
+  font-size: var(--size-label-sm); font-weight: var(--weight-heavy); color: var(--red);
+  letter-spacing: var(--tracking-wide); margin-top: 2px;
+}
+.ot-stock, .ot-reride {
+  margin-top: var(--space-2); font-size: var(--size-body); color: var(--text);
+  text-transform: uppercase; letter-spacing: var(--tracking-caps); font-weight: var(--weight-bold);
+}
+.ot-stock b { font-family: var(--font-display); font-size: 30px; color: var(--yellow); margin-left: var(--space-2); }
+.ot-reride-pill {
+  display: inline-block; background: var(--red); color: #fff; font-weight: var(--weight-heavy);
+  padding: 2px var(--space-2); border-radius: var(--radius-xs); margin-right: var(--space-1);
+}
+.history-official-group { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.history-stock { font-size: var(--size-label-sm); font-weight: var(--weight-heavy); color: var(--yellow); letter-spacing: var(--tracking-caps); }
+.history-reride { font-size: var(--size-label-sm); font-weight: var(--weight-heavy); color: var(--red); letter-spacing: var(--tracking-caps); }
+
+/* ---- Past Events archive (Oct 4, 2026) ---- */
+.past-events-list { display: flex; flex-direction: column; gap: var(--space-3); }
+.past-event-btn {
+  width: 100%; text-align: left; padding: var(--space-4);
+  background: var(--surface-control); color: var(--text);
+  border: var(--border-width) solid var(--border); border-radius: var(--radius-md);
+}
+.past-event-name { font-family: var(--font-display); font-size: 24px; font-weight: var(--weight-heavy); letter-spacing: 0.5px; }
+.past-event-meta { font-size: var(--size-body-sm); color: var(--muted); margin-top: 2px; }
+.past-event-rides { max-height: none; margin-top: var(--space-3); }
+
+/* v10.1 (Oct 8, 2026): tapping the connection bar forces a reconnect (or
+   takes this role back from another screen) — no separate button. */
+.conn-bar { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; }
+
+/* ==========================================================================
+   v10.2 (Oct 9, 2026, after the first big-rodeo night)
+   ========================================================================== */
+
+/* SUBMIT stays pinned to the bottom of the screen while the judge scrolls,
+   so it can't be forgotten below the fold. Sticky only kicks in when the
+   button would otherwise be off-screen; the black ring separates it from
+   whatever scrolls underneath. */
+#submitBtn {
+  position: sticky;
+  bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  box-shadow: 0 0 0 var(--space-3) var(--bg);
+}
+
+/* Rider/Stock split under the Submitted screen's total. */
+.submitted-breakdown {
+  display: flex; justify-content: center; gap: var(--space-6);
+  margin-top: var(--space-3);
+  font-size: var(--size-body); font-weight: var(--weight-bold); color: var(--muted);
+  text-transform: uppercase; letter-spacing: var(--tracking-caps);
+}
+.submitted-breakdown b {
+  font-family: var(--font-display); font-size: var(--size-h2-sm); font-weight: var(--weight-heavy);
+  color: var(--text); font-variant-numeric: tabular-nums; margin-left: var(--space-1);
+}
+
+/* Rider/Stock combined marks under the Official Total (viewer roles). */
+.ot-split {
+  display: flex; flex-wrap: wrap; gap: var(--space-6); margin-top: var(--space-2);
+  font-size: var(--size-body); color: var(--muted);
+  text-transform: uppercase; letter-spacing: var(--tracking-caps); font-weight: var(--weight-bold);
+}
+.ot-split b { font-family: var(--font-display); font-size: 30px; color: var(--text); margin-left: var(--space-2); font-variant-numeric: tabular-nums; }
+
+/* Laptop-width viewer screens (Production on a laptop): widen the page and
+   lay the judge breakdown out two-up, so four judges fit without zooming
+   out. Phones are unaffected. */
+@media (min-width: 1000px) {
+  #screen-display { max-width: 1080px; }
+  #screen-display .judge-table { display: grid; grid-template-columns: 1fr 1fr; }
+}

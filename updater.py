@@ -34,8 +34,8 @@ VERSION_FILE = os.path.join(APP_ROOT, "VERSION")
 # zip built by package_release.py in the first place -- belt and
 # suspenders, since this is live event data.
 PROTECTED_NAMES = {
-    "rodeo_data.db", "rodeo_data.db-journal",
-    "exports", "import_cache", "backups", "saved_rodeos",
+    "rodeo_data.db", "rodeo_data.db-journal", "library.db", "library.db-journal",
+    "exports", "import_cache", "backups", "saved_rodeos", "judgedesk_data",
 }
 
 

@@ -140,23 +140,36 @@ and drop it in over the old folder instead.
   "Heeler" column showing the partner's name and hometown — editable the
   same way — since team roping doesn't have a stock animal to track and
   header/heeler are what you actually need to see and fix.
-- **Late entries** — click **+ Add Late Entry** above the scoring table
-  (visible when a specific round is open, not on the All Rounds tab) to
-  append a blank row to the bottom of that round's draw and jump straight
-  to it with the cursor ready in the name field — type the name, tab or
-  click to the hometown, and they're in the draw with no separate trip to
-  the Competitors page. It picks up the next draw number automatically,
-  same as everyone else. For team roping (or any partnered event), a
-  linked blank heeler comes along with it too, so both header and heeler
-  are immediately editable right there in the row instead of showing "no
-  partner linked."
-- **Lock a round** — click the 🔓/🔒 button above the scoring table (next
-  to Add Late Entry) to lock name, hometown, and stock for every entry in
+- **Adding someone to a round** — under **Add competitor to draw** (visible
+  when a specific round is open, not on the All Rounds tab), type part of a
+  name in the search box and pick from the list. They're added at the
+  bottom of the draw with the next draw number, their row flashes, and the
+  cursor goes back to the search box so you can type the next name and
+  press Enter again. Fill in stock afterwards in the draw. (A blank row
+  puts the cursor in its name box instead.)
+  - Anyone already in this event shows first, with how they've done so far
+    (e.g. `Round 1: 82.00 on SLIP UP`). A contestant entered twice shows as
+    two choices, (1) and (2), so you can pick the one riding now; team
+    roping shows each team as HEADER/HEELER and keeps its heeler.
+  - Entries already in this round are greyed out ("already in this
+    round"), except one with a re-ride waiting, marked "re-ride".
+  - Anyone else in the system shows next. A name that isn't found offers
+    **+ New contestant**; with the box empty there's **+ Blank row** to type
+    the name into the draw instead. A new team starts with a blank heeler,
+    ready to type in.
+  - Arrow keys move through the list and Enter picks; nothing is picked
+    until you type or arrow to something.
+- **Lock a round** — click the 🔓/🔒 button above the scoring table to lock name, hometown, and stock for every entry in
   that round, once the draw's finalized and you want to guard against
   accidental edits. Scores are never locked — you can always keep entering
   results, even on a locked round. Locking is per round, so you can lock
   Round 1 once it's set while still freely editing Round 2's draw. On the
   All Rounds tab, each row respects its own round's lock state.
+- **Stock-only marks** — a judge's stock score can be entered with the
+  rider score left blank. Once every judge has marked the stock, the animal
+  shows on the **Stock** leaderboard (and the announcer's top stock),
+  without finalizing and without a penalty call. The rider's final score
+  fills in later, once every judge has a rider score (or a penalty call).
 - **Who's Up** — click "Set Who's Up" next to whoever is currently
   competing; it updates instantly in place without reloading the page, so
   you don't lose your scroll position while running down a long draw list.
@@ -238,6 +251,52 @@ until the competitor has an actual scored run. `heeler_name` and
 draw (their info is just the regular `name`/`hometown` fields above), and
 these two extra fields give you their heeler's name and hometown for the
 same lower third. Both are blank for solo events.
+
+**Stock tags** (roughstock events; blank otherwise). The draw's stock text
+is split into `stock_contractor` (the contractor's full name from the
+library, or the code if it hasn't got one), `stock_contractor_code`,
+`stock_brand` and `stock_name`. When the animal is in the library (see
+**The library**), its record fills `stock_outs`, `stock_buckoff_pct`
+(e.g. `75%`), `stock_avg_score` (the stock side of the judges' cards,
+0–50) and `stock_rodeos` for its career, and the same four `stock_season_…`
+tags for this season. The stats only include outs recorded in the library,
+so they're incomplete; `stock_rodeos` says how many rodeos they come from.
+
+**Contestant tags** give the current contestant's record **in this
+event** from the library (career, then the same set as
+`contestant_season_…`): riding events fill `contestant_outs`,
+`contestant_rides`, `contestant_ride_pct`, `contestant_buckoffs`,
+`contestant_high_score` and `contestant_avg_score`; timed events fill
+`contestant_runs`, `contestant_times`, `contestant_no_times`,
+`contestant_fastest` and `contestant_avg_time`. `contestant_earnings` is
+money on record in this event, `contestant_total_earnings` in all events,
+and `contestant_rodeos` how many rodeos it all comes from.
+
+### Custom fields: `custom_a` and `custom_b`
+
+**Manage → Custom Fields** builds your own leaderboard text, like
+`JOHN SMITH on Wild Moon - 86.50`, from chips: name, last name, hometown,
+sponsor, heeler, draw #, stock (full, or contractor / brand / stock name),
+rank, score or time, aggregate total and heads, money and total money.
+Click a chip to add it, drag to reorder, and type whatever you like between
+chips. **Aa** outputs a chip in Title Case ("John McKenzie", "Ponoka, AB");
+the data itself stays in capitals.
+
+- Text in front of a chip only shows when that chip has something in it,
+  and a closing bracket stays with the chip before it. So
+  `{name} on {stock} - {score}` gives `JOHN SMITH - 8.45` for a timed
+  event (no stock) and `JOHN SMITH on WILD MOON` before a score is in.
+- There are two fields, so you can keep the name and stock in `custom_a`
+  and the score in `custom_b`, and line them up as separate columns.
+- One pair for the whole rodeo, plus an optional override per event.
+- Both go into `round_leaderboard.xml` and `aggregate_leaderboard.xml`:
+  `custom_a` / `custom_b` on each `<entry>`, `all_custom_a` /
+  `all_custom_b` (one line per row, like `all_names`), and
+  `custom_a_1`, `custom_a_2`… per row. Stock chips are blank on the
+  aggregate board, since it spans several rides.
+- The page previews the result on the event's current leaderboards as you
+  build it. The template is shown as text too (`{name} on
+  {stock_name:title} - {score}`) and can be typed or pasted directly.
 
 ### Example: `round_leaderboard.xml`
 ```xml
@@ -379,10 +438,12 @@ Won board and in `money_leaderboard.xml`.
   round, so their (2) in Round 1 is their (2) in the short go. If a later
   draw lists them the other way round, switch it with the **Entry** box
   under their name on the draw sheet.
-- To add a second entry by hand, pick them under **Add to Draw** ("Already
-  in this round: add another entry"), or type their name into a late entry.
-  A re-ride reserve row typed in as a rider who has a re-ride waiting stays
-  that same entry.
+- To add a double-entered contestant to a later round, search their name
+  in **Add competitor to draw** and pick (1) or (2); a brand-new second
+  entry is there too, as their next number. If you type their name into a
+  blank row instead, the row asks which of their entries it is. A re-ride
+  reserve row typed in as a rider who has a re-ride waiting stays that same
+  entry without asking.
 - **Copy from another round** copies each entry as itself (entry number and
   team partner included).
 
@@ -494,6 +555,38 @@ Money follows these rules from the CPRA rulebook:
   timed 8, 10 and 12, also used for breakaway; barrel racing 8, 10, 12 and
   15). Pick the one that fits each round's purse on the event's Money page.
 
+### PRCA payout rules
+
+Settings → Money → **Payout rules** switches the whole rodeo from CPRA
+(the default) to the PRCA rule book. Everything above still applies,
+except:
+
+- **Unclaimed places** are always divided evenly among those who placed
+  (R5.5.3, R5.6.5) -- no 60/40.
+- **Fewer than four entered** in an event (R5.4.3.1): each go-round and the
+  average pay 50/30/20 with three entered, 60/40 with two, 100% with one, of
+  the money their paytable pays. The Money page says when this applies.
+- **Nobody scores or makes a time** in a go-round (R5.5.3) or the average
+  (R5.6.4): the money is divided evenly among everyone who competed (not
+  No Shows). Bull riding pays nothing (R5.5.3.1); CPRA holds it too.
+- **One winning purse:** two go-rounds with no short go split ÷ 3, all
+  equal (R5.2.2), except team roping, tie-down roping, steer wrestling and
+  steer roping, which stay ÷ 7. One go-round with a short go in those four
+  events splits ÷ 5: go-round 2 parts, average 3 (R5.3.2.1.1). The rest of
+  the table is the same. The roping events are recognized by name.
+- **All-around** (R12.4.1): anyone who turned out (No Show) in any counting
+  event isn't eligible. Steer roping counts too.
+- **Standard splits:** **+ Add standard PRCA splits** adds 4 places, riding
+  6 and 8 (33/25/18/12/7/5 and 30/23/17/11/7/5/4/3), timed 6 and 8, and the
+  one-head timed 10, 12 and 15-place splits.
+
+Not built: the PRCA rules for a go-round everyone turns out of (its money
+goes to the average, R5.5.4) and for an average where everyone turned out
+at least once (split among those who competed the most, R5.6.3), plus day
+money. The NFR ground rules pay fixed amounts per place over 10 go-rounds
+and an average under these same PRCA rules, so a fixed $ paytable covers
+them.
+
 ### All-around
 
 Events → **All-Around** shows the rodeo all-around: the most money won at
@@ -510,6 +603,37 @@ nobody qualifies): `all_ranks`, `all_names`, `all_lastnames`, `all_scores`
 `name_N`, `lastname_N`, `score_N`, `hometown_N`, `events_N`, and one
 `<entry>` per contestant with `rank`, `name`, `lastname`, `hometown`,
 `events` (e.g. `Tie-Down Roping / Team Roping`) and `total_money`.
+
+## JudgeDesk
+
+JudgeDesk is the judging app judges, viewers and admin use on their own
+phones and tablets. It runs inside Rodeo Control: on the event Wi-Fi,
+every device opens **http://<this computer's address>:5000/judgedesk/**
+(shown on the start screen and in Settings → JudgeDesk), and picks a
+seat:
+
+- **Judge 1–4** (2- or 4-judge mode). Judges score blind: they only see
+  that the others have submitted, never their marks. Scores can be edited
+  after submitting.
+- **Secretary, Production 1 and 2, Announcer 1 and 2, Timers**: viewer
+  screens with every judge's marks live, the official total and the ride
+  history.
+- **Admin** (PIN, default 1234, set in Settings → JudgeDesk): sets up the
+  event and starts each ride. Any other seat can also advance rides by
+  entering the PIN.
+
+One device per seat: if a second device takes a seat, the first one says
+"OPEN ON ANOTHER SCREEN — TAP TO USE HERE" instead of fighting over it.
+Phones that drop off the Wi-Fi keep their scores and send them when they
+reconnect.
+
+**Start JudgeDesk** on the start screen runs it on its own, with no rodeo:
+JudgeDesk's own setup (event, judges, full score or rider + stock score,
+number of riders), rides numbered 1, 2, 3…, and its own ride history and
+past events (kept in `judgedesk_data/`). Nothing goes into a rodeo.
+
+JudgeDesk needs the `flask-sock` package: run `install.bat` /
+`./install.sh` again after updating to this version.
 
 ## 4. Hooking up vMix
 
@@ -564,6 +688,26 @@ nav bar and upload a saved draw sheet — **HTML**, **Excel (.xlsx)**, or
 - Recognizes existing competitors by name so the same person entered in
   multiple events (e.g. saddle bronc and team roping) doesn't get duplicated
 
+**Single-event day sheets (Excel).** Some draws come as an Excel "day sheet"
+for one event: each round is a title row (e.g. `Round 1 (Long-Go)`) followed
+by a table with a `#` column, a name column and usually hometown and
+stock columns, sometimes spread over several tabs. The file doesn't say
+which event it is, so the import screen asks: pick one of your events or
+type a new one. Unfilled rows (an undrawn short go, empty re-ride slots)
+are skipped; a round's `… Re-Rides` table adds its stock to the bottom of
+that round as blank reserve rows, ready for a rider's name when a re-ride
+happens. A contestant listed twice becomes their entry (1) and (2).
+
+**One-row-per-entry draws (Excel).** The CPRA website's "Rodeo Draw"
+download is a single table: `EVENT`, `PERF #`, `DRAW #`, `NAME`,
+`HOMETOWN`, `STOCK / HEELER NAME`, `HEELER HOMETOWN`. Each event's
+performances become its rounds (`Perf #1`, `Perf #2`…), and each one's
+round number defaults to its perf number, so a skipped perf leaves a gap
+(Perf #5 stays round 5). Change them in the preview if your rodeo counts
+rounds differently (e.g. **Apply Round #** to set every perf and slack of
+a one-go rodeo to Round 1). In team roping the stock column is the
+heeler. `RR` rows become blank reserve rows with their stock.
+
 **PDF draw sheets**: text-based PDFs are read directly. A page that turns
 out to be a scanned image (no text layer) is automatically read with OCR
 instead — you'll see a warning flagging exactly which page(s) needed OCR, so
@@ -616,12 +760,91 @@ picks up the change immediately.
 
 ## 7. Clearing data between rodeos
 
-There's no single "delete everything" button on purpose — competitors,
-events, and rounds each have their own Delete action so you don't
-accidentally wipe an active rodeo. To start completely fresh for a new
-rodeo, close the app and delete `rodeo_data.db`; a new empty one will be
-created next time you run it. Consider renaming/archiving the old
-`rodeo_data.db` first if you want to keep the record.
+Each time the app starts it asks whether this is a **new rodeo** or one
+to **continue**. Starting a new rodeo, or continuing a different one,
+saves whatever was open first, into the `saved_rodeos` folder, so nothing
+is lost. Within a rodeo, competitors, events and rounds each have their
+own Delete action; there's no single "delete everything" button, so an
+active rodeo can't be wiped by accident.
+
+The saved rodeos list scrolls once it's long, and a search box appears
+above it when there are more than 5 (it matches the rodeo's name and the
+date it was saved).
+
+**Deleting saved rodeos:** each saved rodeo on the start screen has a
+**Delete** button (it asks first). Deleted rodeos move to
+`saved_rodeos/deleted` and stay under **Recently deleted** for 30 days,
+where **Recover** puts one back in the list; after 30 days they're removed
+for good. Delete only ever touches saved rodeos, never the rodeo that's
+open or the library.
+
+### The library
+
+**Manage → Library** keeps contestants from one rodeo to the next. It's
+stored in its own file, `library.db`, next to the app. Starting a new
+rodeo, loading a saved one, or updating the app never touches it, so
+back it up separately if you move to another computer.
+
+- **Nothing goes in without your OK.** The top of the Library page lists
+  what this rodeo would add or change: new names, and hometowns or
+  sponsors that differ from the library. Approve each one (**Add**,
+  **Update library**), fix the rodeo instead (**Use library's**), or
+  **Skip** it (it won't be asked again for this rodeo). **Add all** adds
+  every new name that isn't flagged. Every change asks you to confirm.
+- **Likely typos are flagged:** a new name that nearly matches someone in
+  the library ("JHON SMITH" vs "JOHN SMITH") can be switched to the
+  library's spelling with **Use JOHN SMITH**. Two near-identical new names
+  in the same rodeo are flagged too, and left out of **Add all**.
+- **Editing:** change anyone's name, hometown or sponsor right in the list
+  and press **Save** (or Enter), or **Delete** them. Editing the library
+  doesn't change any rodeo.
+- **Adding to a draw:** the draw sheet's **Add competitor to draw** box
+  also finds library people (marked "library"). Picking one copies their
+  name, hometown and sponsor into this rodeo.
+
+**Bucking stock** (Library → Stock & contractors) works the same way.
+Draw text like `C5S 840 WILD MOON` reads as contractor `C5S`, brand `840`,
+name `WILD MOON`; an animal is its contractor + brand (contractor + name
+if there's no brand), so a renamed horse keeps its record. Only roughstock
+(judged) events are tracked.
+
+- The Library page's updates list offers new **contractors** (add them
+  first, with the full name lower thirds show; once a code is known its
+  stock reads correctly), new **stock**, stock that's been **renamed**, and
+  **outs to record**: finished rides on stock that's in the library.
+  **Record N outs** adds them in one go; a ride is never recorded twice,
+  and a score or call corrected afterwards shows up to record again.
+- **Outs** are scored rides, BO, DG, SLAP and MO. **Buck-offs** are BO, DG
+  and SLAP. No scores, DQs, No Shows and re-rides don't count.
+- **Average score** is the stock side of the judges' cards (0–50), from
+  rides where every judge marked the stock.
+- **Season:** set the date the season started (when the CFR ends) in
+  **Settings → Library**; season stats (stock and contestants) count from
+  then, career counts everything. It's kept in the library, so it carries
+  over to every new rodeo.
+- Each animal's page lists its outs and lets you edit it, delete it, or
+  **merge** it into another record that's the same animal (their outs are
+  combined). Changing a contractor's code updates their stock too.
+- Stock records only hold what's been recorded here, so every page and
+  the XML say how many rodeos the numbers come from.
+
+**Contestant results** work the same way. **Record contestant results**
+on the Library page records every finished ride or run by people in the
+library (add new contestants first), plus the money each won at this
+rodeo per event (rounds + average, not starting earnings) when money is
+on. A corrected score, or money that changed, shows up to record again.
+
+- Stats are **per event**, so a bull rider who also rides broncs has a
+  separate record for each. Team roping is split into **header** and
+  **heeler**.
+- **Riding events:** outs, rides, ride %, buck-offs (BO, DG, SLAP),
+  highest score and average score (on qualified rides). MO counts as an
+  out; no scores and re-rides don't count.
+- **Timed events:** runs, times, no-times, fastest and average time.
+- **Earnings** on record, career and this season, per event and in total.
+- Each contestant's page (**View** in the list) shows all of that, their
+  rides and runs (with links to the stock), and lets you edit, delete or
+  **merge** them into another record of the same person.
 
 ## 8. Status & roadmap
 

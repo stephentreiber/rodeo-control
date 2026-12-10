@@ -3,7 +3,7 @@
 <h1>All-Around
   <span class="tip" tabindex="0">?
     <span class="tip-bubble">The rodeo all-around goes to the contestant who wins the most money at this rodeo and
-    entered and competed in {{ min_events }} or more of the counting events (CPRA rule III.A.20). Money is round money
+    entered and competed in {{ min_events }} or more of the counting events ({{ 'PRCA rule R12.4.1; anyone who turned out in a counting event isn\'t eligible' if money_rulebook == 'prca' else 'CPRA rule III.A.20' }}). Money is round money
     plus average money, not starting earnings, and it's per man in team roping. Choose which events count on each
     event's <strong>Money</strong> page. Exported as <code>all_around_leaderboard.xml</code>.</span>
   </span>

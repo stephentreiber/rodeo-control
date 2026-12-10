@@ -3,6 +3,11 @@
 rodeo_data.db
 rodeo_data.db-journal
 
+# The contestant / stock library (see library.py), shared by every rodeo
+# on this machine -- real data, same as above.
+library.db
+library.db-journal
+
 # Generated on every scoring action -- see xml_export.py. Shipping stale
 # example data in the repo would be actively misleading to clone into a
 # fresh install.
@@ -22,6 +27,9 @@ backups/
 # or a different saved one is loaded. Same reasoning as rodeo_data.db
 # itself: real data, not something to version.
 saved_rodeos/
+
+# JudgeDesk ride history and past-events archive (judgedesk_server.py).
+judgedesk_data/
 
 # Built release zips (see scripts/package_release.py) -- generated
 # output, not something to version; the source it's built from is

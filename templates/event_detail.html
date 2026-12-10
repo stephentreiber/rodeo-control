@@ -288,25 +288,20 @@
   {% if current_round_key != 'all' and current_round %}
   <div class="round-admin-col">
     <h2>Add competitor to draw</h2>
-    <form method="post" action="{{ url_for('add_late_entry', rid=current_round.id) }}" class="inline-form">
-      <button type="submit" class="button-primary">+ Add Late Entry</button>
+    <div class="add-contestant" id="add-contestant">
+      <input type="text" id="add-contestant-input" autocomplete="off" placeholder="Type a name to add someone…"
+             aria-label="Add contestant" {{ 'disabled' if current_round.locked }}>
+      <ul class="add-contestant-list" id="add-contestant-list" role="listbox" hidden></ul>
+      <p class="settings-hint">Adds them at the bottom of the draw. A contestant entered twice shows as (1) and (2)
+      with how each entry has done; pick the one riding now. People from the
+      <a href="{{ url_for('library_page') }}">library</a> show too. Not found? Add them as a new contestant, or add a
+      blank row and type the name in the draw.</p>
+    </div>
+    <form method="post" action="{{ url_for('add_entry', rid=current_round.id) }}" id="add-contestant-form" hidden>
+      <input type="hidden" name="kind"><input type="hidden" name="competitor_id"><input type="hidden" name="library_id">
+      <input type="hidden" name="entry_no"><input type="hidden" name="partner_id"><input type="hidden" name="name">
     </form>
-    <form method="post" action="{{ url_for('add_to_round', rid=current_round.id) }}" class="inline-form">
-      <select name="competitor_id" required>
-        <option value="">Select competitor...</option>
-        {% for c in available %}
-        <option value="{{ c.id }}">{{ c.name }}{% if c.hometown %} ({{ c.hometown }}){% endif %}</option>
-        {% endfor %}
-        {% if enter_again %}
-        <optgroup label="Already in this round: add another entry">
-          {% for c in enter_again %}
-          <option value="{{ c.id }}">{{ c.name }} (another entry)</option>
-          {% endfor %}
-        </optgroup>
-        {% endif %}
-      </select>
-      <button type="submit">+ Add to Draw</button>
-    </form>
+    <script type="application/json" id="add-contestant-options">{{ add_options|tojson }}</script>
 
     {% if other_rounds %}
     <div class="copy-round-box">
@@ -413,6 +408,8 @@ let CP_EVENT_NAME = {{ panel_event_name|tojson }};
 let CP_INDEX = {{ current_index }};
 const CP_JUDGE_OUTCOME_LABELS = {{ judge_outcomes|tojson }};
 const CP_NO_RIDER_SCORE_OUTCOMES = {{ no_rider_score_outcomes|tojson }};
+// A judge's rider score, or "—" when only the stock has been marked.
+function cpNum(v) { return (v === null || v === undefined) ? '—' : Number(v).toFixed(1); }
 const CP_JUDGE_NAMES = {{ judge_names|tojson }};
 const IS_JUDGED_EVENT = {{ 'true' if is_judged_event else 'false' }};
 const DRAW_EVENT_ID = {{ event.id }};
@@ -575,9 +572,9 @@ function cpRenderJudgesGrid(data, entryId) {
     } else if (j.outcome) {
       const label = CP_JUDGE_OUTCOME_LABELS[j.outcome] || j.outcome;
       body = `<span class="cp-judge-outcome cp-judge-outcome-flag" title="${label}">${j.outcome}</span>`
-           + `<span class="cp-judge-nums">${Number(j.rider_score).toFixed(1)} / ${Number(j.stock_score).toFixed(1)}</span>`;
+           + `<span class="cp-judge-nums">${cpNum(j.rider_score)} / ${Number(j.stock_score).toFixed(1)}</span>`;
     } else {
-      body = `<span class="cp-judge-nums">${Number(j.rider_score).toFixed(1)} / ${Number(j.stock_score).toFixed(1)}</span>`;
+      body = `<span class="cp-judge-nums">${cpNum(j.rider_score)} / ${Number(j.stock_score).toFixed(1)}</span>`;
     }
     // Same red "being ignored" marking as the draw sheet's judge inputs
     // (see setDrawJudgesOverridden): the saved final score was typed by
@@ -672,6 +669,11 @@ function cpEvaluateJudges(data) {
   // No penalty call at all, or every flagged judge only flagged Re-Ride
   // (which still carries a real score) -- combine rider+stock together
   // per judge, same as the official score everywhere else in the app.
+  if (data.judges.some(j => j.rider_score === null || j.rider_score === undefined)) {
+    // Stock marked, rider score still to come (it counts on the Stock
+    // leaderboard already).
+    return { canFinalize: false, label: 'Finalize Score', status: 'Stock marked -- waiting on rider scores (or a penalty call).' };
+  }
   const values = data.judges.map(j => Number(j.rider_score) + Number(j.stock_score));
   // 2 judges: summed. 4 judges: summed, then halved -- same as the
   // server (scoring.combine_scores_by_seat), not divided by 4.
@@ -1202,17 +1204,129 @@ if (document.getElementById('contestant-panel')) {
 }
 
 {% if request.args.get('added') %}
-// Just added a late entry -- jump straight to it and put the cursor in
-// the name field so it can be typed in immediately.
+// Just added someone -- flash their row and put the cursor back in the
+// "Add competitor to draw" box so the next name can be typed straight
+// away. A blank row is the exception: the cursor goes to its name field.
 (function() {
   const row = document.querySelector('tr[data-entry-id="{{ request.args.get("added") }}"]');
-  if (row) {
-    row.scrollIntoView({behavior: 'smooth', block: 'center'});
-    const nameInput = row.querySelector('.name-field');
-    if (nameInput) { nameInput.focus(); }
+  if (!row) return;
+  row.classList.add('row-just-added');
+  setTimeout(() => row.classList.remove('row-just-added'), 2500);
+  const focus = {{ (request.args.get('focus') or 'name')|tojson }};
+  const search = document.getElementById('add-contestant-input');
+  if (focus !== 'name' && search && !search.disabled) {
+    search.focus();
+    return;
   }
+  row.scrollIntoView({behavior: 'smooth', block: 'center'});
+  row.querySelector('.name-field')?.focus();
 })();
 {% endif %}
+
+// ---------- "Add contestant" search box ----------
+(function() {
+  const input = document.getElementById('add-contestant-input');
+  const list = document.getElementById('add-contestant-list');
+  const form = document.getElementById('add-contestant-form');
+  const dataEl = document.getElementById('add-contestant-options');
+  if (!input || !list || !form || !dataEl) return;
+  const options = JSON.parse(dataEl.textContent || '[]');
+  let shown = [], active = -1;
+
+  function matches(o, words) { return words.every(w => o.search.includes(w)); }
+  function render() {
+    const q = input.value.trim();
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    let lines = options.filter(o => o.kind === 'line' && matches(o, words));
+    lines.sort((a, b) => (a.taken - b.taken));
+    let more = [];
+    if (words.length) {
+      more = options.filter(o => o.kind === 'another' && matches(o, words))
+        .concat(options.filter(o => o.kind === 'person' && matches(o, words)))
+        .concat(options.filter(o => o.kind === 'library' && matches(o, words)));
+    }
+    shown = lines.slice(0, 12).concat(more.slice(0, 8));
+    const exact = options.some(o => o.kind !== 'another' && o.search === q.toLowerCase() && q);
+    if (q && !exact) shown.push({kind: 'new', label: '+ New contestant: ' + q.toUpperCase(), detail: '', name: q});
+    if (!q) shown.push({kind: 'new', label: '+ Blank row', detail: 'type the name in the draw', name: ''});
+    list.innerHTML = '';
+    shown.forEach((o, i) => {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.className = 'add-contestant-item' + (o.taken ? ' is-taken' : '') + (o.kind === 'new' ? ' is-new' : '');
+      const main = document.createElement('span'); main.className = 'aci-name'; main.textContent = o.label;
+      li.appendChild(main);
+      if (o.note) { const n = document.createElement('span'); n.className = 'aci-note'; n.textContent = o.note; li.appendChild(n); }
+      if (o.detail) { const d = document.createElement('div'); d.className = 'aci-detail'; d.textContent = o.detail; li.appendChild(d); }
+      li.addEventListener('mousedown', ev => { ev.preventDefault(); choose(i); });
+      list.appendChild(li);
+    });
+    // Nothing is picked until something's typed (or arrowed to), so Enter
+    // in an empty box can't add the first name on the list by accident.
+    active = q ? shown.findIndex(o => !o.taken) : -1;
+    highlight();
+    list.hidden = shown.length === 0;
+  }
+  function highlight() {
+    [...list.children].forEach((li, i) => li.classList.toggle('is-active', i === active));
+    list.children[active]?.scrollIntoView({block: 'nearest'});
+  }
+  function choose(i) {
+    const o = shown[i];
+    if (!o || o.taken) return;
+    form.kind.value = o.kind;
+    form.competitor_id.value = o.competitor_id || '';
+    form.library_id.value = o.library_id || '';
+    form.entry_no.value = o.entry_no || '';
+    form.partner_id.value = o.partner_id || '';
+    form.name.value = o.name || '';
+    form.submit();
+  }
+  input.addEventListener('input', render);
+  input.addEventListener('focus', render);
+  input.addEventListener('blur', () => setTimeout(() => { list.hidden = true; }, 150));
+  input.addEventListener('keydown', ev => {
+    if (list.hidden && (ev.key === 'ArrowDown' || ev.key === 'Enter')) render();
+    const step = d => {
+      if (!shown.length) return;
+      let i = active;
+      for (let n = 0; n < shown.length; n++) { i = (i + d + shown.length) % shown.length; if (!shown[i].taken) break; }
+      active = i; highlight();
+    };
+    if (ev.key === 'ArrowDown') { ev.preventDefault(); step(1); }
+    else if (ev.key === 'ArrowUp') { ev.preventDefault(); step(-1); }
+    else if (ev.key === 'Enter') { ev.preventDefault(); if (active >= 0) choose(active); }
+    else if (ev.key === 'Escape') { list.hidden = true; }
+  });
+})();
+
+// After a row is renamed into a contestant with two or more entries in
+// this event, ask which entry it is (see _entry_choice_for).
+function showEntryChoice(input, choice) {
+  const cell = input.closest('td');
+  cell.querySelector('.entry-choice')?.remove();
+  const box = document.createElement('div');
+  box.className = 'entry-choice';
+  const q = document.createElement('div');
+  q.className = 'entry-choice-q';
+  q.textContent = `Which of ${choice.name}'s entries is this?`;
+  box.appendChild(q);
+  choice.options.forEach(opt => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tiny' + (opt.entry_no === choice.current ? ' is-current' : '');
+    b.textContent = `(${opt.entry_no}) ${opt.detail}`;
+    b.addEventListener('click', () => {
+      fetch(`/entries/${choice.entry_id}/entry_no`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'fetch'},
+        body: 'entry_no=' + opt.entry_no
+      }).then(() => location.reload());
+    });
+    box.appendChild(b);
+  });
+  cell.appendChild(box);
+}
 
 function saveScore(input) {
   const entryId = input.dataset.entryId;
@@ -1364,6 +1478,7 @@ function saveEditField(input) {
             el.dataset.competitorId = data.competitor_id;
             el.dataset.endpoint = `/competitors/${data.competitor_id}/update_field`;
           });
+          if (data.choose_entry) showEntryChoice(input, data.choose_entry);
         }
       }
     } else {
@@ -1616,10 +1731,9 @@ function saveDrawJudgeCell(entryId, seat) {
   const { rider, stock, outcome } = drawJudgeInputs(entryId, seat);
   if (!rider || !stock || !outcome) return;
   if (!stock.value) return; // stock is always required, same as the judge app
-  // Rider is required too UNLESS this outcome doesn't carry a rider score
-  // at all (e.g. Buck Off) -- in that case the field's already disabled
-  // (see the penalty-menu handler below), so there's nothing to wait on.
-  if (!rider.disabled && !rider.value) return;
+  // The rider score can wait: a stock mark on its own is saved (and counts
+  // on the Stock leaderboard); the final score fills in once every judge
+  // has a rider score too, or a penalty call.
   const body = new URLSearchParams({
     rider_score: rider.disabled ? '' : rider.value,
     stock_score: stock.value,

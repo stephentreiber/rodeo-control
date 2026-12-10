@@ -61,7 +61,7 @@ You can set up paytables now; nothing shows on the boards, the announcer or the 
   <a class="button-link" href="{{ url_for('paytables_page', new=1) }}">+ New paytable</a>
   <form method="post" action="{{ url_for('add_standard_paytables') }}">
     <button type="submit" class="secondary"
-            title="Adds the CPRA rulebook's standard percentage splits: 4 and 6 places, riding 8 and 10, timed 8, 10 and 12 (also breakaway), and barrel racing 8, 10, 12 and 15. Any you already have are skipped.">+ Add standard CPRA splits</button>
+            title="{% if money_rulebook == 'prca' %}Adds the PRCA rule book's standard percentage splits: 4 places, riding 6 and 8, timed 6 and 8, and one-head timed 10, 12 and 15.{% else %}Adds the CPRA rulebook's standard percentage splits: 4 and 6 places, riding 8 and 10, timed 8, 10 and 12 (also breakaway), and barrel racing 8, 10, 12 and 15.{% endif %} Any you already have are skipped. Which rulebook is set in Settings.">+ Add standard {{ money_rulebook_label }} splits</button>
   </form>
 </div>
 {% endif %}

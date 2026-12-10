@@ -48,6 +48,17 @@
   .saved-rodeo-info { display: flex; flex-direction: column; }
   .saved-rodeo-name { font-weight: 600; }
   .saved-rodeo-date { font-size: 0.85em; color: var(--color-text-muted); }
+  .saved-rodeo-buttons { display: flex; gap: 6px; }
+  .saved-rodeo-filter { width: 100%; margin-bottom: 10px; }
+  .saved-rodeo-item[hidden] { display: none; }
+  .judgedesk-join { display: flex; align-items: center; gap: 16px; margin-top: 14px; }
+  .judgedesk-qr svg { width: 120px; height: 120px; background: #fff; border-radius: 6px; }
+  .judgedesk-url { font-size: 1.1em; user-select: all; }
+  .saved-rodeo-scroll { max-height: 360px; overflow-y: auto; padding-right: 4px; }
+  .deleted-rodeos { margin-top: 14px; }
+  .deleted-rodeos summary { cursor: pointer; color: var(--color-text-muted); font-size: 0.9em; }
+  .deleted-rodeo-list { max-height: 220px; overflow-y: auto; margin-top: 6px; }
+  .deleted-rodeo-list .saved-rodeo-item { padding: 6px 12px; opacity: 0.85; }
 </style>
 </head>
 <body>
@@ -55,10 +66,8 @@
   <h1 class="start-title">Rodeo Control</h1>
   <p class="start-subtitle">Starting up -- is this a new rodeo, or picking back up on one already in progress?</p>
 
-  {% with messages = get_flashed_messages() %}
-    {% if messages %}
-      {% for m in messages %}<div class="flash">{{ m }}</div>{% endfor %}
-    {% endif %}
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, m in messages %}<div class="flash{{ ' flash-success' if category == 'success' }}">{{ m }}</div>{% endfor %}
   {% endwith %}
 
   <div class="start-section card-form">
@@ -74,25 +83,93 @@
   <div class="start-section card-form">
     <h2>Continue a Rodeo</h2>
     {% if saved_rodeos %}
-    <ul class="saved-rodeo-list">
+    {% if saved_rodeos|length > 5 %}
+    <input type="search" id="saved-rodeo-filter" class="saved-rodeo-filter" placeholder="Search {{ saved_rodeos|length }} saved rodeos…" autocomplete="off">
+    {% endif %}
+    <ul class="saved-rodeo-list saved-rodeo-scroll" id="saved-rodeo-list">
       {% for f in saved_rodeos %}
-      <li class="saved-rodeo-item">
+      <li class="saved-rodeo-item" data-search="{{ (f.label ~ ' ' ~ f.modified)|lower }}">
         <div class="saved-rodeo-info">
           <span class="saved-rodeo-name">{{ f.label }}</span>
           <span class="saved-rodeo-date">Saved {{ f.modified }}</span>
         </div>
-        <form method="post" action="{{ url_for('start_continue_rodeo') }}">
-          <input type="hidden" name="filename" value="{{ f.filename }}">
-          <button type="submit">Continue</button>
-        </form>
+        <div class="saved-rodeo-buttons">
+          <form method="post" action="{{ url_for('start_continue_rodeo') }}">
+            <input type="hidden" name="filename" value="{{ f.filename }}">
+            <button type="submit">Continue</button>
+          </form>
+          <form method="post" action="{{ url_for('start_delete_rodeo') }}"
+                onsubmit='return confirm({{ ("Delete " ~ f.label ~ " (saved " ~ f.modified ~ ")? You can recover it for " ~ keep_days ~ " days.")|tojson }});'>
+            <input type="hidden" name="filename" value="{{ f.filename }}">
+            <button type="submit" class="danger" title="Delete this saved rodeo (recoverable for {{ keep_days }} days)">Delete</button>
+          </form>
+        </div>
       </li>
       {% endfor %}
     </ul>
+    <p class="settings-hint" id="saved-rodeo-none" hidden>No saved rodeos match that.</p>
     {% else %}
     <p class="settings-hint">No saved rodeos yet -- once you start a new one, whatever came before it (or that
     one itself, next time) shows up here automatically.</p>
     {% endif %}
+
+    {% if deleted_rodeos %}
+    <details class="deleted-rodeos">
+      <summary>Recently deleted ({{ deleted_rodeos|length }})</summary>
+      <p class="settings-hint">Kept for {{ keep_days }} days after being deleted, then removed for good.</p>
+      <ul class="saved-rodeo-list deleted-rodeo-list">
+        {% for f in deleted_rodeos %}
+        <li class="saved-rodeo-item">
+          <div class="saved-rodeo-info">
+            <span class="saved-rodeo-name">{{ f.label }}</span>
+            <span class="saved-rodeo-date">Deleted {{ f.deleted }} · {{ f.days_left }} day{{ 's' if f.days_left != 1 }} left</span>
+          </div>
+          <form method="post" action="{{ url_for('start_recover_rodeo') }}">
+            <input type="hidden" name="filename" value="{{ f.filename }}">
+            <button type="submit" class="secondary">Recover</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+  </div>
+
+  <div class="start-section card-form">
+    <h2>JudgeDesk only</h2>
+    <p class="settings-hint">Judging with no rodeo running: JudgeDesk's own event setup, rides numbered 1, 2, 3…,
+    and its own ride history. Nothing is saved to a rodeo.</p>
+    {% if judgedesk_ready %}
+    <a class="button-link button-primary" href="/judgedesk/" target="_blank" rel="noopener">Start JudgeDesk</a>
+    {% else %}
+    <p class="flash">JudgeDesk needs one more package: close Rodeo Control, run install.bat (Windows) or ./install.sh
+    (Mac/Linux) again, then start Rodeo Control.</p>
+    {% endif %}
+    {% if judgedesk_url %}
+    <div class="judgedesk-join">
+      {% if judgedesk_qr %}<div class="judgedesk-qr">{{ judgedesk_qr|safe }}</div>{% endif %}
+      <p class="settings-hint">Judges, viewers and admin on this Wi-Fi open<br><strong class="judgedesk-url">{{ judgedesk_url }}</strong></p>
+    </div>
+    {% endif %}
   </div>
 </div>
+<script>
+// Search the saved rodeos (shown once there are more than 5): every word
+// typed must appear in the name or the saved date.
+(function() {
+  const box = document.getElementById('saved-rodeo-filter');
+  if (!box) return;
+  const none = document.getElementById('saved-rodeo-none');
+  box.addEventListener('input', () => {
+    const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    document.querySelectorAll('#saved-rodeo-list .saved-rodeo-item').forEach(li => {
+      li.hidden = !words.every(w => li.dataset.search.includes(w));
+      if (!li.hidden) shown++;
+    });
+    none.hidden = shown > 0;
+  });
+})();
+</script>
 </body>
 </html>

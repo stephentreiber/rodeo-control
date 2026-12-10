@@ -305,7 +305,221 @@ def parse_xlsx_draw_sheet(file_bytes):
 
     sheet = max(wb.worksheets, key=lambda ws: ws.max_row)
     rows = [list(row) for row in sheet.iter_rows(values_only=True)]
-    return _parse_draw_rows(rows)
+    # One row per entry with its own EVENT / PERF # / DRAW # columns
+    # (the CPRA website's "Rodeo Draw" export).
+    table = parse_draw_table(rows)
+    if table is not None:
+        return table
+    result = _parse_draw_rows(rows)
+    if result["events"]:
+        return result
+    # Not a RodeoCanada sheet -- try the simple "day sheet" layout.
+    day = parse_day_sheet(wb)
+    return day if day["events"] else result
+
+
+def _draw_table_header(row):
+    """Column positions if this row is a draw-table header (EVENT, PERF #,
+    DRAW #, NAME, HOMETOWN, STOCK / HEELER NAME, HEELER HOMETOWN), else
+    None. Needs at least EVENT, a perf column and NAME."""
+    texts = [_cell_text(c).lower() for c in row]
+    def find(test):
+        return next((i for i, t in enumerate(texts) if t and test(t)), None)
+    cols = {
+        "event": find(lambda t: t == "event" or t.startswith("event ")),
+        "perf": find(lambda t: t.startswith("perf") or t.startswith("performance")),
+        "draw": find(lambda t: t.startswith("draw")),
+        "name": find(lambda t: t == "name" or t in ("contestant", "contestant name", "rider", "rider name")),
+        "hometown": find(lambda t: "hometown" in t and "heeler" not in t),
+        "stock": find(lambda t: "stock" in t or ("heeler" in t and "name" in t)),
+        "heeler_hometown": find(lambda t: "heeler" in t and "hometown" in t),
+    }
+    if cols["event"] is None or cols["perf"] is None or cols["name"] is None:
+        return None
+    return cols
+
+
+def parse_draw_table(rows):
+    """A draw as one flat table, one row per entry:
+        EVENT | PERF # | DRAW # | NAME | HOMETOWN | STOCK / HEELER NAME | HEELER HOMETOWN
+    Returns None if the rows don't start with that header (so the other
+    layouts get a try), otherwise the usual {"events", "warnings"}.
+
+    - Each event's performances become its rounds, named "Perf #N" in
+      perf order, each defaulting to round number N (a skipped perf
+      leaves a gap rather than renumbering the later ones).
+    - In team events the stock column is the heeler's name, with their
+      hometown in the last column.
+    - "RR" rows (re-ride stock, no name) become blank-name reserve rows
+      with their stock, at the bottom of their perf.
+    """
+    header_at = next((i for i, r in enumerate(rows[:10]) if _draw_table_header(r)), None)
+    if header_at is None:
+        return None
+    cols = _draw_table_header(rows[header_at])
+    def cell(vals, key):
+        i = cols.get(key)
+        return vals[i] if i is not None and i < len(vals) else ""
+    events, order, warnings = {}, [], []
+    for raw in rows[header_at + 1:]:
+        vals = [_cell_text(c) for c in raw]
+        if not any(vals):
+            continue
+        event_name = _clean(cell(vals, "event")).title()
+        perf = cell(vals, "perf")
+        if not event_name or not perf:
+            warnings.append(f"Skipped a row with no event or performance: {vals!r}")
+            continue
+        key = event_name.upper()
+        if key not in events:
+            events[key] = {"name": event_name, "scoring_type": _guess_scoring_type(event_name), "rounds": [],
+                           "_perfs": {}}
+            order.append(key)
+        ev = events[key]
+        rnd = ev["_perfs"].get(perf.upper())
+        if rnd is None:
+            m = re.search(r"\d+", perf)
+            label = f"#{perf}" if perf.isdigit() else perf.title()
+            rnd = {"name": f"Perf {label}", "entries": []}
+            if m:
+                rnd["round_number"] = int(m.group(0))
+            ev["_perfs"][perf.upper()] = rnd
+            ev["rounds"].append(rnd)
+        draw = cell(vals, "draw")
+        name = cell(vals, "name")
+        stock = cell(vals, "stock")
+        team = guess_is_team_event(event_name)
+        if draw.upper() == "RR" or (not name and stock):
+            rnd["entries"].append({"draw_number": None, "name": "", "hometown": "",
+                                   "draw_animal": "" if team else format_draw_animal(stock), "partner": ""})
+            continue
+        if not name:
+            warnings.append(f"Skipped a row with no name: {vals!r}")
+            continue
+        entry = {"draw_number": int(draw) if draw.isdigit() else None, "name": format_name(name),
+                 "hometown": fix_hometown(cell(vals, "hometown")), "draw_animal": "", "partner": ""}
+        if team:
+            entry["partner"] = format_name(stock) if stock else ""
+            entry["partner_hometown"] = fix_hometown(cell(vals, "heeler_hometown"))
+        else:
+            entry["draw_animal"] = format_draw_animal(stock)
+        rnd["entries"].append(entry)
+    out = []
+    for key in order:
+        ev = events[key]
+        del ev["_perfs"]
+        ev["rounds"].sort(key=lambda r: (r.get("round_number") is None, r.get("round_number") or 0))
+        for rnd in ev["rounds"]:   # reserve rows at the bottom of their perf
+            rnd["entries"].sort(key=lambda e: e["draw_number"] is None)
+        out.append(ev)
+    if not out:
+        return {"events": [], "warnings": warnings or ["No contestants were found in that file."]}
+    return {"events": out, "warnings": warnings}
+
+
+def _cell_text(value):
+    return _clean("" if value is None else str(value))
+
+
+def _day_sheet_header(row):
+    """If this row is a day-sheet table header ('#', ..., 'Rider Name',
+    'Rider Hometown', 'Bull Name'), returns its column positions:
+    {"num", "name", "hometown", "animal"} (hometown/animal may be None).
+    The contestant's name is the first column with "name" in it; the
+    animal is a later "name" column or one mentioning bull/horse/stock/
+    animal/steer/calf."""
+    texts = [_cell_text(c).lower() for c in row]
+    if "#" not in texts:
+        return None
+    names = [i for i, t in enumerate(texts) if "name" in t]
+    if not names:
+        return None
+    cols = {"num": texts.index("#"), "name": names[0], "hometown": None, "animal": None}
+    for i, t in enumerate(texts):
+        if "hometown" in t and cols["hometown"] is None:
+            cols["hometown"] = i
+        elif i != names[0] and cols["animal"] is None and (
+                ("name" in t and i > names[0]) or any(w in t for w in ("bull", "horse", "stock", "animal", "steer", "calf"))):
+            cols["animal"] = i
+    return cols
+
+
+def parse_day_sheet(wb):
+    """A simple single-event "day sheet" workbook: each round is a title row
+    ("Round 1  (Long-Go)") followed by a table with a '#' column, a name
+    column, and usually hometown and animal columns. Every tab is read.
+
+    The sheet doesn't say which event it's for, so nothing is guessed: the
+    one event comes back with no name and "ask_event": True, and the
+    import screen asks the scorekeeper to pick or type it.
+
+    - Rows with no name and no animal (unfilled short-go or re-ride slots)
+      are skipped.
+    - A "... Re-Rides" table is added to the bottom of its round as blank-
+      name reserve rows with their stock, the same as RodeoCanada RR rows,
+      so the rider's name is typed in when a re-ride happens.
+    - Rounds with nobody drawn yet are left out, with a note.
+    """
+    notes = []
+    rounds = []          # in order
+    by_title = {}
+    heading = ""
+    for ws in wb.worksheets:
+        title = None
+        cols = None
+        for row in ws.iter_rows(values_only=True):
+            row = list(row)
+            header = _day_sheet_header(row)
+            if header:
+                cols = header
+                base = re.sub(r"\s*re-?rides?$", "", title or "Round", flags=re.IGNORECASE).strip()
+                if base.lower() not in by_title:       # so an empty round still gets its note
+                    by_title[base.lower()] = {"name": base, "entries": []}
+                    rounds.append(by_title[base.lower()])
+                continue
+            texts = [_cell_text(c) for c in row]
+            filled = [t for t in texts if t]
+            if not filled:
+                continue
+            num = texts[cols["num"]] if cols and cols["num"] < len(texts) else ""
+            if cols and re.fullmatch(r"\d+", num or ""):
+                pick = lambda key: texts[cols[key]] if cols[key] is not None and cols[key] < len(texts) else ""  # noqa: E731
+                name, home, animal = pick("name"), pick("hometown"), pick("animal")
+                if not name and not animal:
+                    continue
+                is_rerides = bool(title and re.search(r"re-?rides?$", title, re.IGNORECASE))
+                base = re.sub(r"\s*re-?rides?$", "", title or "Round", flags=re.IGNORECASE).strip()
+                rnd = by_title.get(base.lower())
+                if rnd is None:
+                    rnd = by_title[base.lower()] = {"name": base, "entries": []}
+                    rounds.append(rnd)
+                if is_rerides:
+                    rnd["entries"].append({"draw_number": None, "name": "", "hometown": "",
+                                           "draw_animal": format_draw_animal(animal), "partner": ""})
+                else:
+                    rnd["entries"].append({"draw_number": int(num), "name": format_name(name),
+                                           "hometown": fix_hometown(home), "draw_animal": format_draw_animal(animal),
+                                           "partner": ""})
+                continue
+            if len(filled) == 1:
+                # A one-cell row: a round title ("Round 1  (Long-Go)"),
+                # or the sheet's own heading lines.
+                text = re.sub(r"\s+", " ", filled[0])
+                if re.match(r"^(round|go|perf|performance|slack|short|long|final)", text, re.IGNORECASE):
+                    title, cols = text, None
+                elif not heading and text.lower() != "day sheet":
+                    heading = text
+    for rnd in rounds:
+        if not any(e["name"] for e in rnd["entries"]):
+            notes.append(f"{rnd['name']} has no contestants drawn yet, so it was left out.")
+    rounds = [r for r in rounds if any(e["name"] for e in r["entries"])]
+    if not rounds:
+        return {"events": [], "warnings": notes or ["No contestants were found in that file."]}
+    return {
+        "events": [{"name": "", "scoring_type": "", "rounds": rounds, "ask_event": True, "heading": heading}],
+        "warnings": [],
+        "notes": notes,
+    }
 
 
 _MULTISPACE = re.compile(r"\s{2,}")

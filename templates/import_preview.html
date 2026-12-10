@@ -10,6 +10,7 @@
   </span>
 </h1>
 
+{% for note in result.notes or [] %}<p class="settings-hint">{{ note }}</p>{% endfor %}
 {% if result.warnings %}
 <div class="flash">
   <strong>{{ result.warnings|length }} row(s) couldn't be classified and were skipped:</strong>
@@ -55,7 +56,20 @@
 
   {% for ev in result.events %}
   {% set event_idx = loop.index0 %}
+  {% if ev.ask_event %}
+  <div class="import-ask-event">
+    <h2>Which event is this draw for?</h2>
+    {% if ev.heading %}<p class="settings-hint">{{ ev.heading }}</p>{% endif %}
+    <p class="settings-hint">This file doesn't say which event it is. Pick one of your events or type a new one.</p>
+    <input type="text" name="event_name__{{ event_idx }}" list="import-event-names" required
+           placeholder="e.g. Bull Riding" autocomplete="off" style="width: 280px;">
+    <datalist id="import-event-names">
+      {% for name in event_name_choices %}<option value="{{ name }}">{% endfor %}
+    </datalist>
+  </div>
+  {% else %}
   <h2>{{ ev.name }} <small>({{ scoring_short_label(ev.scoring_type) }})</small></h2>
+  {% endif %}
   <table class="list">
     <tr><th></th><th>Round Name</th><th>Round #</th><th>Entries</th></tr>
     {% for rnd in ev.rounds %}

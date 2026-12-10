@@ -13,7 +13,42 @@ should never be attached to a GitHub Release. This is what a normal
 work session's handoff zip looks like; `VERSION` does not need to change
 between these.
 
-## Publishing an actual release
+## Publishing a release (automatic, GitHub Actions)
+
+`.github/workflows/release.yml` builds the zip and creates the release on
+GitHub whenever a version tag is pushed. Works the same from Windows, Mac
+or Linux:
+
+1. Edit `RELEASE_NOTES.md` (repo root) to describe this version. Its text
+   becomes the release description, which the app's "Check for Updates"
+   screen shows -- keep it generic, no names.
+2. Set `VERSION` to the new version (e.g. `2026.12.10a`, no `v`).
+3. Commit, push, tag, push the tag:
+   ```
+   git add -A
+   git commit -m "Release 2026.12.10a"
+   git push origin main
+   git tag v2026.12.10a
+   git push origin v2026.12.10a
+   ```
+4. Watch it run on the repo's **Actions** tab (about a minute). It stops
+   with an error if the tag doesn't match `VERSION`.
+5. On **Releases**, open the new **draft**, check the notes and that
+   `rodeo-control.zip` is attached, and click **Publish release**. Drafts
+   are never offered by the in-app updater, so nothing goes out until
+   this click.
+6. Verify in the app (Settings → Updates → Check for Updates).
+
+The workflow sets the executable flag on `run.sh` / `install.sh` in its
+own copy before building, so the Windows "isn't executable in git"
+warning can't affect a release built this way.
+
+If a tag was pushed by mistake: delete the draft release, then
+`git tag -d vX` and `git push origin :refs/tags/vX`.
+
+## Publishing an actual release (by hand)
+
+The manual way, if Actions isn't available:
 
 1. **Bump the version.** Edit `VERSION` at the repo root to the new version
    string, following the existing date-based convention:

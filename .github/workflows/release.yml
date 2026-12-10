@@ -1,0 +1,57 @@
+# Builds the release zip and creates the GitHub Release whenever a version
+# tag (v2026.12.10a, ...) is pushed. Replaces steps 4-5 of RELEASING.md:
+# no local package_release.py run and no manual upload.
+#
+# The release is created as a DRAFT. The in-app updater ignores drafts, so
+# nothing is offered to anyone until you open it on the Releases page,
+# check it, and click Publish.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write   # create the release and upload the zip
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check the tag matches VERSION
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [ "${TAG}" != "v${VERSION}" ]; then
+            echo "::error::Tag ${TAG} doesn't match VERSION (${VERSION}). Bump VERSION, commit, and tag v${VERSION}."
+            exit 1
+          fi
+
+      - name: Make sure the shell scripts are executable
+        # Windows checkouts can lose the executable flag. Setting it here
+        # (in this build's copy only) means the zip always has it, so Mac
+        # and Linux users can run ./run.sh and ./install.sh straight away.
+        run: git update-index --chmod=+x run.sh install.sh
+
+      - name: Build rodeo-control.zip
+        run: python scripts/package_release.py --committed
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ -f RELEASE_NOTES.md ]; then
+            NOTES=(--notes-file RELEASE_NOTES.md)
+          else
+            NOTES=(--generate-notes)
+          fi
+          gh release create "${TAG}" dist/rodeo-control.zip \
+            --draft --title "${TAG}" "${NOTES[@]}"

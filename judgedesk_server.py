@@ -138,9 +138,17 @@ class JudgeDesk:
         for c in list(self.admin_only):
             c.send(msg)
 
+    def roster_message(self):
+        return {"type": "roster", "roster": self.build_roster(), "mode": self.state["mode"],
+                "eventId": self.state["eventId"]}
+
     def broadcast_roster(self):
-        self.broadcast({"type": "roster", "roster": self.build_roster(), "mode": self.state["mode"],
-                        "eventId": self.state["eventId"]})
+        # Every open connection, including devices still on the seat screen:
+        # that screen uses the judge mode to hide JUDGE 3 / JUDGE 4 in
+        # 2-judge mode.
+        msg = self.roster_message()
+        for c in list(self.clients):
+            c.send(msg)
 
     def event_config_msg(self):
         s = self.state
@@ -304,6 +312,7 @@ class JudgeDesk:
         c = Conn(ws)
         with self.lock:
             self.clients.add(c)
+            c.send(self.roster_message())
         try:
             while not c.closed:
                 raw = ws.receive(timeout=20)
@@ -439,6 +448,12 @@ class JudgeDesk:
             if not c.role:
                 self.admin_only.add(c)
 
+        elif kind == "admin:networkTest":
+            self.start_network_test(c)
+
+        elif kind == "net:test:reply":
+            self.network_test_reply(c, msg.get("testId"))
+
         elif kind == "run:set":
             # Admin advanced: log the ride that's ending, then start the next.
             self.finalize_current_run_into_history()
@@ -467,6 +482,41 @@ class JudgeDesk:
 
         else:
             c.send({"type": "error", "message": f"Unknown message type: {kind}"})
+
+    # ---------------------------------------------------------------- network test
+    # Admin's TEST NETWORK: every device with a seat gets a test message and
+    # answers straight away; each answer's round trip is reported to the
+    # Admin device as it arrives (net:test:update), and after 3 seconds the
+    # final list goes out (net:test:result) -- seats that never answered are
+    # left out, which Admin shows as "no reply".
+    NETWORK_TEST_SECONDS = 3
+
+    def start_network_test(self, admin_conn):
+        test_id = secrets.token_hex(4)
+        sent = {}
+        for role, conn in list(self.connections.items()):
+            sent[conn] = (role, time.monotonic())
+            conn.send({"type": "net:test", "testId": test_id})
+        self.network_test = {"testId": test_id, "admin": admin_conn, "sent": sent, "results": {}}
+        if not sent:
+            admin_conn.send({"type": "net:test:result", "testId": test_id, "results": {}})
+            return
+
+        def finish():
+            with self.lock:
+                t = getattr(self, "network_test", None)
+                if t and t["testId"] == test_id:
+                    t["admin"].send({"type": "net:test:result", "testId": test_id, "results": t["results"]})
+        threading.Timer(self.NETWORK_TEST_SECONDS, finish).start()
+
+    def network_test_reply(self, conn, test_id):
+        t = getattr(self, "network_test", None)
+        if not t or t["testId"] != test_id or conn not in t["sent"]:
+            return
+        role, started = t["sent"][conn]
+        ms = max(1, round((time.monotonic() - started) * 1000))
+        t["results"][role] = ms
+        t["admin"].send({"type": "net:test:update", "testId": test_id, "results": {role: ms}})
 
     def handle_submit(self, m, c):
         s = self.state

@@ -445,7 +445,23 @@ function handleServerMessage(msg) {
     case 'roster':
       serverState.mode = msg.mode;
       serverState.eventId = msg.eventId;
+      lastRoster = msg.roster;
+      updateJudgeSeatButtons();
       if (adminOverlayOpen) renderRoster(msg.roster);
+      break;
+    // Network test (Admin's TEST NETWORK): answer straight away so the
+    // server can time the round trip, and flash a note on this screen.
+    case 'net:test':
+      send({ type: 'net:test:reply', testId: msg.testId });
+      showNetTestFlash();
+      break;
+    case 'net:test:update':
+    case 'net:test:result':
+      if (!netTest || netTest.testId !== msg.testId) netTest = { testId: msg.testId, results: {} };
+      Object.assign(netTest.results, msg.results || {});
+      netTest.done = msg.type === 'net:test:result';
+      if (netTest.done) setTestNetBtnBusy(false);
+      if (adminOverlayOpen && lastRoster) renderRoster(lastRoster);
       break;
     case 'admin:auth:result':
       onAdminAuthResult(msg.ok);
@@ -725,9 +741,15 @@ document.querySelectorAll('.opt-btn[data-score-mode]').forEach((btn) => {
     goToAdminStep('riders');
   });
 });
-document.getElementById('testConnBtn').addEventListener('click', () => {
+document.querySelectorAll('.test-net-btn').forEach((btn) => btn.addEventListener('click', () => {
   send({ type: 'admin:testConnection' });
-});
+  netTest = null;
+  setTestNetBtnBusy(true);
+  send({ type: 'admin:networkTest' });
+  // If the server never answers (this device's own connection is down),
+  // don't leave the button stuck on TESTING…
+  setTimeout(() => { if (!netTest || !netTest.done) setTestNetBtnBusy(false); }, 6000);
+}));
 document.getElementById('startNewEventBtn').addEventListener('click', () => {
   goToAdminStep('mode');
 });
@@ -1195,6 +1217,49 @@ function renderRoster(roster) {
   renderRosterInto('rosterList', roster);
   renderRosterInto('rosterListRunStep', roster);
 }
+// ---------- Network test (TEST NETWORK on Admin's landing screen) ----------
+// The server sends every connected device a test message and times each
+// reply; the Devices list then shows "✔ 24 ms" per device, or "✗ no reply"
+// for a device that looks connected but didn't answer within 3 seconds.
+let netTest = null;   // { testId, results: { role: ms | null }, done }
+let lastRoster = null;
+function setTestNetBtnBusy(busy) {
+  // Both TEST NETWORK buttons (Landing and the running event's Devices block).
+  document.querySelectorAll('.test-net-btn').forEach((btn) => {
+    btn.disabled = busy;
+    btn.textContent = busy ? 'TESTING…' : 'TEST NETWORK';
+  });
+}
+function netTestLabel(role, info) {
+  if (!netTest || !info.connected) return '';
+  const r = netTest.results[role];
+  if (typeof r === 'number') return `<span class="net-test-result ok">✔ ${r} ms</span>`;
+  if (netTest.done) return '<span class="net-test-result bad">✗ no reply</span>';
+  return '<span class="net-test-result">…</span>';
+}
+function showNetTestFlash() {
+  let el = document.getElementById('netTestFlash');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'netTestFlash';
+    el.className = 'net-test-flash';
+    el.textContent = 'NETWORK TEST ✔';
+    document.body.appendChild(el);
+  }
+  el.classList.add('show');
+  clearTimeout(showNetTestFlash.timer);
+  showNetTestFlash.timer = setTimeout(() => el.classList.remove('show'), 1500);
+}
+
+// 2-judge mode: the seat screen hides JUDGE 3 and JUDGE 4 (shown again in
+// 4-judge mode). The mode comes from the roster the server sends every
+// device, including ones that haven't picked a seat yet.
+function updateJudgeSeatButtons() {
+  const fourJudges = serverState.mode === '4-judge';
+  document.querySelectorAll('#screen-role .role-btn[data-role="judge3"], #screen-role .role-btn[data-role="judge4"]')
+    .forEach((btn) => { btn.hidden = !fourJudges; });
+}
+
 function renderRosterInto(containerId, roster) {
   const list = document.getElementById(containerId);
   if (!list) return;
@@ -1211,7 +1276,7 @@ function renderRosterInto(containerId, roster) {
         <div class="pairing-row-role">${roleLabel(role)}</div>
         <div class="pairing-row-device">${paired ? info.deviceName : 'not paired'}</div>
       </div>
-      <span class="pairing-row-state${info.connected ? ' connected' : ''}">${info.connected ? '✔ connected' : 'offline'}</span>`;
+      <span class="pairing-row-state${info.connected ? ' connected' : ''}">${info.connected ? '✔ connected' : 'offline'}${netTestLabel(role, info)}</span>`;
     list.appendChild(row);
   });
 }

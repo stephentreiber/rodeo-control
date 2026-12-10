@@ -89,7 +89,7 @@
     <div class="admin-block">
       <h3>Devices</h3>
       <div id="rosterList" class="pairing-list"></div>
-      <button class="opt-btn" id="testConnBtn" style="margin-top: var(--space-2);">TEST NETWORK</button>
+      <button class="opt-btn test-net-btn" id="testConnBtn" style="margin-top: var(--space-2);">TEST NETWORK</button>
     </div>
 
     <button class="back-btn" id="adminExitBtn">EXIT</button>
@@ -253,11 +253,12 @@
     <!-- Device status, mirrored from Screen 1 (Aug 12): once Admin is
          running the event, going back to Landing just to check who's still
          connected is a detour — this reads off the same live roster feed,
-         no separate Test Network action needed here since that's a Landing
-         setup task. -->
+         with its own TEST NETWORK so a test can be run at any point during
+         the event (same test as the Landing button). -->
     <div class="admin-block">
       <h3>Devices</h3>
       <div id="rosterListRunStep" class="pairing-list"></div>
+      <button class="opt-btn test-net-btn" id="testConnBtnRun" style="margin-top: var(--space-2);">TEST NETWORK</button>
     </div>
 
     <button class="back-btn" id="adminRunExitBtn">EXIT</button>

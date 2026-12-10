@@ -117,5 +117,24 @@ class JudgeDeskTest(unittest.TestCase):
         self.assertEqual(len(jd.JudgeDesk().state["pastEvents"]), 1)
 
 
+    def test_network_test(self):
+        self.desk.NETWORK_TEST_SECONDS = 0.05
+        a, j1, j2 = self.dev("admin"), self.dev("judge1"), self.dev("judge2")
+        self.desk.handle_message(a, {"type": "admin:networkTest"})
+        test_id = self.got(j1, "net:test")[0]["testId"]
+        self.desk.handle_message(j1, {"type": "net:test:reply", "testId": test_id})   # judge 2 never answers
+        self.assertEqual(list(self.got(a, "net:test:update")[0]["results"]), ["judge1"])
+        import time
+        time.sleep(0.2)
+        self.assertEqual(list(self.got(a, "net:test:result")[0]["results"]), ["judge1"])
+
+    def test_seat_screen_gets_judge_mode(self):
+        seat = jd.Conn(FakeWS())
+        self.desk.clients.add(seat)
+        a = self.dev("admin")
+        self.desk.handle_message(a, {"type": "admin:setMode", "mode": "4-judge"})
+        self.assertEqual(self.got(seat, "roster")[-1]["mode"], "4-judge")
+
+
 if __name__ == "__main__":
     unittest.main()

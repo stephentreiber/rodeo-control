@@ -104,7 +104,7 @@
              pattern="[0-9]{4}" maxlength="4" style="width:6em;" autocomplete="off">
     </label>
     <p class="settings-hint">Four digits. JudgeDesk asks for it before opening Admin or advancing rides from any seat
-    other than Admin. Default 1234. Judges, viewers and admin open <strong>{{ judgedesk_url or 'this computer\'s address:5000/judgedesk/' }}</strong>
+    other than Admin. Default 1234. Judges, viewers and admin open <strong>{{ judgedesk_url or ('this computer\'s address:' ~ app_port ~ '/judgedesk/') }}</strong>
     on the event Wi-Fi.</p>
   </div>
 
@@ -171,7 +171,7 @@
   </div>
   {% else %}
   <p class="settings-hint">Couldn't detect this computer's WiFi address. Judges' devices need this computer's
-  LAN IP followed by <code>:5000/judge</code> — check <code>ipconfig</code>, or see the console window this app
+  LAN IP followed by <code>:{{ app_port }}/judge</code> — check <code>ipconfig</code>, or see the console window this app
   was started from.</p>
   {% endif %}
 

@@ -608,7 +608,7 @@ nobody qualifies): `all_ranks`, `all_names`, `all_lastnames`, `all_scores`
 
 JudgeDesk is the judging app judges, viewers and admin use on their own
 phones and tablets. It runs inside Rodeo Control: on the event Wi-Fi,
-every device opens **http://<this computer's address>:5000/judgedesk/**
+every device opens **http://<this computer's address>:8150/judgedesk/**
 (shown on the start screen and in Settings → JudgeDesk), and picks a
 seat:
 
@@ -621,6 +621,11 @@ seat:
 - **Admin** (PIN, default 1234, set in Settings → JudgeDesk): sets up the
   event and starts each ride. Any other seat can also advance rides by
   entering the PIN.
+
+In 2-judge mode the seat screen only offers Judge 1 and 2. **TEST NETWORK**
+(Admin → Devices, available before and during an event) checks every connected device: each shows how long it
+took to answer ("✔ 24 ms"), or "✗ no reply" for one that looks connected
+but isn't answering; the devices themselves flash "NETWORK TEST ✔".
 
 One device per seat: if a second device takes a seat, the first one says
 "OPEN ON ANOTHER SCREEN — TAP TO USE HERE" instead of fighting over it.

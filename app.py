@@ -4450,6 +4450,7 @@ def settings():
         season_start=_library_season(),
         judgedesk_admin_pin=(get_setting("judgedesk_admin_pin", "") or "").strip() or judgedesk_server.DEFAULT_ADMIN_PIN,
         judgedesk_url=_judgedesk_url(),
+        app_port=APP_PORT,
     )
 
 
@@ -4833,11 +4834,34 @@ def apply_update_route():
     return jsonify(updater.apply_update(download_url))
 
 
+# The port Rodeo Control listens on. 8150 is clear of macOS AirPlay
+# (5000/7000), the usual development ports (3000, 5173, 8000, 8080, 8888)
+# and every operating system's automatic port ranges; if something else
+# has it anyway, pick_port() moves to the next free one and every address
+# the app shows follows APP_PORT.
+DEFAULT_PORT = 8150
+APP_PORT = DEFAULT_PORT
+
+
+def pick_port(start=DEFAULT_PORT, tries=20):
+    """The first port from `start` that this computer can listen on."""
+    for port in range(start, start + tries):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            probe.bind(("0.0.0.0", port))
+            return port
+        except OSError:
+            continue
+        finally:
+            probe.close()
+    return start
+
+
 def open_browser():
     # Always open the admin UI via localhost -- 0.0.0.0 below is what
     # lets *other* devices (judges' phones/tablets) reach the server,
     # but it isn't itself a valid address to browse to from this machine.
-    webbrowser.open("http://127.0.0.1:5000/")
+    webbrowser.open(f"http://127.0.0.1:{APP_PORT}/")
 
 
 def local_lan_ip():
@@ -4861,12 +4885,12 @@ def _judge_url():
     ip = local_lan_ip()
     if not ip:
         return None
-    return f"http://{ip}:5000/judge"
+    return f"http://{ip}:{APP_PORT}/judge"
 
 
 def _judgedesk_url():
     ip = local_lan_ip()
-    return f"http://{ip}:5000/judgedesk/" if ip else None
+    return f"http://{ip}:{APP_PORT}/judgedesk/" if ip else None
 
 
 def _judge_qr_svg(url=None):
@@ -4922,17 +4946,20 @@ if __name__ == "__main__":
     xml_export.export_all()
     threading.Timer(1.0, open_browser).start()
 
+    APP_PORT = pick_port()
     lan_ip = local_lan_ip()
     print("=" * 60)
+    if APP_PORT != DEFAULT_PORT:
+        print(f"Port {DEFAULT_PORT} is being used by another program, so Rodeo Control is on {APP_PORT}.")
     print(f"Rodeo Control is running. (version {updater.get_current_version()})")
-    print("This computer:      http://127.0.0.1:5000/")
+    print(f"This computer:      http://127.0.0.1:{APP_PORT}/")
     if lan_ip:
-        print(f"Judges on this WiFi: http://{lan_ip}:5000/judge")
-        print(f"JudgeDesk:           http://{lan_ip}:5000/judgedesk/")
+        print(f"Judges on this WiFi: http://{lan_ip}:{APP_PORT}/judge")
+        print(f"JudgeDesk:           http://{lan_ip}:{APP_PORT}/judgedesk/")
     else:
         print("Couldn't detect a LAN address -- judges' devices need this")
         print("computer's WiFi IP address (check your network settings)")
-        print("followed by :5000/judge, e.g. http://192.168.1.42:5000/judge")
+        print(f"followed by :{APP_PORT}/judge, e.g. http://192.168.1.42:{APP_PORT}/judge")
     print("If a phone/tablet can't connect, check this computer's firewall")
     print("hasn't blocked this app on your network (see the prompt on first run).")
     print("=" * 60)
@@ -4940,4 +4967,4 @@ if __name__ == "__main__":
     # 0.0.0.0 (not 127.0.0.1) is what makes the server reachable from
     # other devices on the network at all -- judges' phones/tablets need
     # this to load the judge applet.
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    app.run(host="0.0.0.0", port=APP_PORT, debug=False)

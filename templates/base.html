@@ -3,9 +3,6 @@
 <head>
 <meta charset="UTF-8">
 <title>{{ rodeo_name }} — Rodeo Control</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 <style>
   /* Per-installation theme override -- picked from Settings > Appearance
@@ -14,7 +11,8 @@
   :root {
     --color-primary: {{ theme_primary }};
     --color-accent: {{ theme_accent }};
-    --color-tint: {{ theme_tint }};
+    --color-on-primary: {{ theme_on_primary }};
+    --color-on-accent: {{ theme_on_accent }};
   }
 </style>
 </head>
@@ -116,7 +114,7 @@
   {% endwith %}
   {% block content %}{% endblock %}
 </main>
-<footer class="build-stamp">Build 2026-12-10-h</footer>
+<footer class="build-stamp">Build 2026-12-10-j</footer>
 
 <a href="#top" id="back-to-top" class="back-to-top" title="Back to top">↑</a>
 
@@ -126,6 +124,10 @@ function positionSubnav() {
   const subnav = document.getElementById('sticky-subnav');
   if (header && subnav) {
     subnav.style.top = header.offsetHeight + 'px';
+    // Anything else that pins under the tabs (the Who's Up panel on the
+    // draw sheet) sits at this offset.
+    document.documentElement.style.setProperty('--sticky-offset',
+      (header.offsetHeight + subnav.offsetHeight) + 'px');
   }
 }
 window.addEventListener('load', positionSubnav);

@@ -3,9 +3,6 @@
 <head>
 <meta charset="UTF-8">
 <title>Rodeo Control</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 <style>
   /* Same per-installation theme override as base.html (see
@@ -15,7 +12,8 @@
   :root {
     --color-primary: {{ theme_primary }};
     --color-accent: {{ theme_accent }};
-    --color-tint: {{ theme_tint }};
+    --color-on-primary: {{ theme_on_primary }};
+    --color-on-accent: {{ theme_on_accent }};
   }
   .start-shell {
     max-width: 640px;
@@ -25,7 +23,15 @@
   .start-title {
     text-align: center;
     margin-bottom: 6px;
+    border-left: none;
+    padding-left: 0;
+    color: var(--color-accent);
+    font-size: 3em;
+    font-weight: 900;
+    letter-spacing: 2px;
   }
+  .start-section form label { margin-bottom: 12px; }
+  .start-section h2 { color: var(--color-accent); font-size: 1.1em; letter-spacing: 2px; }
   .start-subtitle {
     text-align: center;
     color: var(--color-text-muted);

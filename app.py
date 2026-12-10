@@ -102,6 +102,7 @@ STANDARD_EVENTS = [
 # --color-accent; "tint" replaces --color-tint (the very dark near-black
 # shade used for subtle backgrounds like the topbar and table headers).
 THEME_PRESETS = {
+    "yellow": {"label": "JudgeDesk Yellow", "primary": "#ffcc00", "accent": "#ffcc00", "tint": "#000000"},
     "blue":   {"label": "Ocean Blue",   "primary": "#3b5fd9", "accent": "#4f7cff", "tint": "#0a0e1a"},
     "red":    {"label": "Burgundy Red", "primary": "#7a2b3d", "accent": "#a8455c", "tint": "#170a0d"},
     "green":  {"label": "Forest Green", "primary": "#2e6b45", "accent": "#47a06a", "tint": "#0a140d"},
@@ -111,7 +112,27 @@ THEME_PRESETS = {
     "pink":   {"label": "Rose Pink",    "primary": "#ab3568", "accent": "#d1608f", "tint": "#170a12"},
     "gray":   {"label": "Slate Gray",   "primary": "#4a5568", "accent": "#6b7a94", "tint": "#0d0f14"},
 }
-DEFAULT_THEME_PRESET = "blue"
+DEFAULT_THEME_PRESET = "yellow"
+
+# Text that sits ON a theme colour (a filled button, the active tab): dark
+# for light colours like yellow, white for dark ones. Uses WCAG relative
+# luminance and picks whichever of the two contrasts more.
+ON_LIGHT_TEXT = "#1a1a1a"
+ON_DARK_TEXT = "#ffffff"
+
+
+def _on_color(hex_color):
+    h = (hex_color or "").lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    try:
+        rgb = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    except ValueError:
+        return ON_DARK_TEXT
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+    lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    # contrast vs white = 1.05/(lum+.05); vs near-black (#1a1a1a, lum ~.010) = (lum+.05)/.06
+    return ON_LIGHT_TEXT if (lum + 0.05) / 0.06 > 1.05 / (lum + 0.05) else ON_DARK_TEXT
 
 
 def _current_theme():
@@ -203,6 +224,8 @@ def inject_globals():
         "theme_primary": theme["primary"],
         "theme_accent": theme["accent"],
         "theme_tint": theme["tint"],
+        "theme_on_primary": _on_color(theme["primary"]),
+        "theme_on_accent": _on_color(theme["accent"]),
     }
 
 

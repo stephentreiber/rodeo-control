@@ -125,18 +125,19 @@
     <label>Theme Color
       <select name="color_preset" id="color-preset-select" onchange="updateThemePreview(this.value)">
         {% for key, preset in theme_presets.items() %}
-        <option value="{{ key }}" {{ 'selected' if theme_preset_key == key }}>{{ preset.label }}{{ ' (default)' if key == 'blue' }}</option>
+        <option value="{{ key }}" {{ 'selected' if theme_preset_key == key }}>{{ preset.label }}{{ ' (default)' if key == 'yellow' }}</option>
         {% endfor %}
       </select>
     </label>
     <p class="settings-hint">A small set of pre-tested combinations rather than free-form color control (full
     customization was tried once and removed -- it made it too easy to end up with something hard to read).
-    Each option is chosen to stay clearly distinct from the app's fixed red/green/gold used for errors, saved
-    scores, and penalties, so a theme choice is never mistaken for one of those.</p>
+    The colour is used for main buttons, the selected tab and key numbers; the page itself stays black. Text on
+    the colour is dark or white, whichever reads better. Red (errors), green (who's up, saved) and orange
+    (penalties) never change, so a theme choice is never mistaken for one of those.</p>
     <div class="theme-preset-preview" id="theme-preset-preview">
       {% for key, preset in theme_presets.items() %}
       <span class="theme-preset-swatch {{ 'active' if theme_preset_key == key }}" data-key="{{ key }}"
-            style="background: {{ preset.primary }};" title="{{ preset.label }}"></span>
+            style="background: {{ preset.accent }};" title="{{ preset.label }}"></span>
       {% endfor %}
     </div>
 

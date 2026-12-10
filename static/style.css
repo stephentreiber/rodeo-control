@@ -1,90 +1,91 @@
 :root {
-  /* Default modernized palette (2026 redesign, reference:
-     trackscore.online) -- overridden per-installation via an inline
-     <style> block in base.html, generated from whichever preset is
-     picked under Settings > Appearance (see THEME_PRESETS in app.py).
-     Falls back to these if nothing's been customized yet (fresh
-     install matches the "Ocean Blue" preset exactly). Deliberately just
-     three customizable variables: the semantic colors (red for
-     errors/danger, green for success, yellow for the live-row highlight
-     and penalty notes) stay fixed on purpose, so changing the theme
-     can't accidentally make an error look like a success or blur what
-     "live"/"penalized" means -- every preset is chosen to stay clearly
-     distinct from these three in hue. */
-  --color-primary: #3b5fd9;
-  --color-accent: #4f7cff;
-  --color-tint: #0a0e1a;
+  /* JudgeDesk look (Dec 2026 restyle): a true-black page, near-black
+     panels and outline borders, condensed display type for headings,
+     scores and labels. --color-primary/--color-accent come from the
+     theme picked under Settings > Appearance (see THEME_PRESETS in
+     app.py; yellow #ffcc00 is the default) and are only used for main
+     actions, the active tab and key numbers. --color-on-accent /
+     --color-on-primary are the text colours that sit ON those fills --
+     worked out in app.py from how light the colour is, so a light accent
+     like yellow always gets dark text and a dark one gets white.
+     The page itself stays black whatever the theme. */
+  --color-primary: #ffcc00;
+  --color-accent: #ffcc00;
+  --color-on-primary: #201800;
+  --color-on-accent: #201800;
 
-  /* Fixed neutral scaffolding (surfaces, text, borders) -- NOT exposed
-     on the Settings page, unlike the three above. This is the "modern"
-     part of the redesign: a dark navy page with slightly-lighter
-     outlined cards, rather than a plain white background. */
-  --color-surface: #12151f;
-  --color-surface-alt: #181c29;
-  --color-border: #262b3c;
-  --color-text: #f0eee7;
-  --color-text-muted: #98a2b8;
-  --color-penalty-note: #e0b23f;
+  --color-tint: #000000;            /* page background */
+  --color-surface: #0d0f12;         /* panels, cards, tables */
+  --color-surface-alt: #13161a;     /* zebra rows, raised bits */
+  --color-control: #1c2026;         /* buttons, inputs */
+  --color-control-active: #22262c;
+  --color-sunken: #0b0d10;
+  --color-border: #2a2f36;
+  --color-border-strong: #3a3f46;
+  --color-text: #f5f5f5;
+  --color-text-muted: #8a8f98;
+  --color-penalty-note: #ff8c1a;
 
-  /* Semantic colors, tuned to read clearly against the dark surfaces
-     above -- same "stays fixed, not customizable" principle as the
-     note above. */
-  --color-danger: #e35c4e;
-  --color-danger-bg: #34201f;
-  --color-danger-border: #5c2e2a;
-  --color-success: #3ecf7a;
-  --color-success-bg: #15301f;
-  --color-success-border: #235c39;
-  --color-warning-bg: #3a2f14;
-  --color-warning-solid: #e0b23f;
+  /* Semantic colours -- fixed, never themed, so an error can't be
+     mistaken for a save or "live" for a penalty. */
+  --color-danger: #e74c3c;
+  --color-on-danger: #ffffff;
+  --color-danger-bg: #2a1414;
+  --color-danger-border: #5c2420;
+  --color-success: #2ecc71;
+  --color-success-bg: #0f2a19;
+  --color-success-border: #1f6b3d;
+  --color-live: #2ecc71;            /* the rider who's up */
+  --color-live-bg: #0c2416;
+  --color-warning-bg: #2a1d08;
+  --color-warning-solid: #ff8c1a;
 
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 18px;
-  --font-display: 'Oswald', -apple-system, Segoe UI, Arial, sans-serif;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --font-system: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-display: "Barlow Condensed", var(--font-system);
 }
+/* Bundled (not Google Fonts) so it looks the same with no internet at
+   the arena. Same OFL-licensed files JudgeDesk ships. */
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-800-normal.woff2") format("woff2"); font-weight: 800; font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-900-normal.woff2") format("woff2"); font-weight: 900; font-display: swap; }
 * { box-sizing: border-box; }
 body {
-  font-family: 'Inter', -apple-system, Segoe UI, Arial, sans-serif;
+  font-family: var(--font-system);
   margin: 0;
   background: var(--color-tint);
   color: var(--color-text);
 }
-/* Global link color -- without this, any plain <a> with no specific
-   class (a handful of inline "see also" links scattered through the
-   content area) falls back to the browser's default blue/purple
-   visited-link colors, which look especially jarring against the dark
-   theme. Everything with its own class (.button, .round-tab, nav
-   links, etc.) already overrides this where a different look is
-   wanted. */
+/* Plain links with no class of their own. */
 a { color: var(--color-accent); }
 a:visited { color: var(--color-accent); }
-a:hover { color: var(--color-primary); }
-/* Same issue as links above, but for form controls -- none of the
-   more specific input/select rules elsewhere in this file ever set an
-   explicit color or background (the old light theme never needed it,
-   since the browser's own default white-bg/black-text already matched).
-   This sets a sane dark-theme default for every text-like control;
-   anything that needs to look different (the transparent look-like-
-   plain-text .edit-field cells, colored success/error states, etc.)
-   already overrides it via a more specific selector. Checkboxes,
-   radios, and the native color-swatch picker are deliberately excluded
-   -- those should keep their normal OS appearance, not be forced dark. */
-/* Note: each :not([type=...]) below counts as an attribute selector, so
-   this rule outranks ordinary two-class state styles. State styles that
-   must show over it (saved/error flashes, the amber auto-fill, the red
-   "judges ignored" marking) use !important on the colours they change --
-   see the "state colours" comment further down. */
-input:not([type="checkbox"]):not([type="radio"]):not([type="color"]), select, textarea {
+a:hover { color: var(--color-text); }
+/* Dark default for every text-like control. :where() keeps it at plain
+   "input" strength so any classed input (the borderless .edit-field
+   cells on the draw sheet, etc.) overrides it. */
+input:where(:not([type="checkbox"]):not([type="radio"]):not([type="color"])), select, textarea {
   color: var(--color-text);
-  background: var(--color-surface);
-  border-color: var(--color-border);
+  background: var(--color-sunken);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  font-family: inherit;
 }
+input:where(:not([type="checkbox"]):not([type="radio"]):not([type="color"])):focus, select:focus, textarea:focus {
+  outline: none; border-color: var(--color-accent);
+}
+input[type="checkbox"], input[type="radio"] { accent-color: var(--color-accent); }
 h1, h2, h3 {
   font-family: var(--font-display);
-  font-weight: 700;
-  letter-spacing: 0.2px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  line-height: 1.05;
 }
+h1 { font-size: 2.1em; }
+h3 { color: var(--color-text); }
 .topbar {
   background: var(--color-surface);
   color: var(--color-text);
@@ -95,7 +96,7 @@ h1, h2, h3 {
   flex-wrap: wrap;
   border-bottom: 1px solid var(--color-border);
 }
-.topbar a { color: var(--color-text); text-decoration: none; margin-left: 18px; font-weight: 600; }
+.topbar a { color: var(--color-text); text-decoration: none; margin-left: 18px; font-family: var(--font-display); font-weight: 700; font-size: 1.1em; letter-spacing: 1px; text-transform: uppercase; }
 .topbar a:hover { color: var(--color-accent); }
 /* Three-part layout -- Live Event/Round controls, brand, nav all share
    the one bar now (used to be two stacked bars). Giving the outer two
@@ -105,7 +106,7 @@ h1, h2, h3 {
    those two sides aren't the same width. */
 .topbar-live { flex: 1 1 0; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .brand { flex: 1 1 0; text-align: center; }
-.brand a { margin-left: 0; font-size: 1.2em; color: var(--color-accent); }
+.brand a { margin-left: 0; font-size: 1.6em; font-weight: 900; letter-spacing: 2px; color: var(--color-accent); }
 
 nav { flex: 1 1 0; display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
 
@@ -117,9 +118,11 @@ nav { flex: 1 1 0; display: flex; justify-content: flex-end; align-items: center
   background: none;
   border: none;
   color: var(--color-text);
-  font-weight: 600;
-  font-size: 1em;
-  font-family: inherit;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.1em;
+  letter-spacing: 1px;
+  text-transform: uppercase;
   cursor: pointer;
   padding: 0;
   display: inline-flex;
@@ -155,24 +158,39 @@ nav { flex: 1 1 0; display: flex; justify-content: flex-end; align-items: center
   margin-left: 0 !important;
   padding: 8px 12px;
   border-radius: var(--radius-sm);
-  font-weight: 500;
+  font-family: var(--font-system) !important;
+  font-size: 0.95em !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  font-weight: 500 !important;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.nav-dropdown-menu a:hover { background: var(--color-border); color: var(--color-accent); }
+.nav-dropdown-menu a:hover { background: var(--color-control); color: var(--color-accent); }
 .nav-dropdown-divider { height: 1px; background: var(--color-border); margin: 6px 4px; }
-main { max-width: 1600px; margin: 24px auto; padding: 0 30px; }
-h1, h2 { color: var(--color-accent); }
-table.list { width: 100%; border-collapse: collapse; margin: 12px 0 24px; background: var(--color-surface); }
-table.list th, table.list td { border: 1px solid var(--color-border); padding: 8px 10px; text-align: left; }
-table.list th { background: var(--color-tint); }
+main { max-width: 1600px; margin: 12px auto 24px; padding: 0 30px; }
+h1, h2 { color: var(--color-text); }
+h1 { border-left: 6px solid var(--color-accent); padding-left: 12px; }
+table.list { width: 100%; border-collapse: separate; border-spacing: 0; margin: 12px 0 24px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; }
+table.list th, table.list td { border-bottom: 1px solid var(--color-border); padding: 8px 10px; text-align: left; }
+table.list tr:last-child td { border-bottom: none; }
+table.list td + td, table.list th + th { border-left: 1px solid var(--color-border); }
+table.list th {
+  background: var(--color-sunken); color: var(--color-text-muted);
+  font-family: var(--font-display); font-weight: 700; font-size: 0.95em;
+  text-transform: uppercase; letter-spacing: 1px;
+}
 table.list tr:nth-child(even) { background: var(--color-surface-alt); }
-tr.live { background: var(--color-warning-bg); }
+/* The rider who's up: green, same "live" language as JudgeDesk. */
+tr.live { background: var(--color-live-bg); }
+tr.live > td:first-child { box-shadow: inset 4px 0 0 var(--color-live); }
 .card-form { background: var(--color-surface); padding: 16px; border-radius: var(--radius-md); margin-bottom: 20px; border: 1px solid var(--color-border); }
 .card-form .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
 .card-form label, .inline-form label { display: block; font-size: 0.9em; margin-bottom: 4px; }
-.card-form input, select { width: 100%; padding: 6px; border: 1px solid var(--color-border); border-radius: 4px; }
+.card-form input, select { width: 100%; padding: 6px; }
+.card-form input[type="radio"], .card-form input[type="checkbox"] { width: auto; padding: 0; margin: 0 6px 0 0; vertical-align: middle; }
+label.inline:has(input[type="radio"]), label.inline:has(input[type="checkbox"]) { display: inline-flex; align-items: center; margin: 6px 18px 6px 0; }
 
 /* Settings page: each setting (or small group of related settings)
    gets its own clearly bounded card, rather than one long undifferen-
@@ -188,7 +206,6 @@ tr.live { background: var(--color-warning-bg); }
 .settings-section {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-left: 4px solid var(--color-accent);
   border-radius: var(--radius-md);
   padding: 16px 20px;
   margin: 0;
@@ -197,23 +214,47 @@ tr.live { background: var(--color-warning-bg); }
 .settings-save-btn { padding: 10px 24px; font-size: 1em; margin-top: 16px; }
 .settings-section h2 {
   margin: 0 0 12px;
-  font-size: 1.05em;
-  color: var(--color-primary);
+  font-size: 1.1em;
+  letter-spacing: 2px;
+  color: var(--color-accent);
 }
 .settings-section label { display: block; font-size: 0.9em; margin-bottom: 4px; font-weight: 600; }
 .settings-section input:not([type="color"]), .settings-section select {
   width: 100%;
   padding: 6px;
-  border: 1px solid var(--color-border);
-  border-radius: 4px;
   font-weight: normal;
 }
 .settings-hint { font-size: 0.85em; color: var(--color-text-muted); margin: 6px 0 0; }
 .settings-subhead { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--color-border); }
 label.inline { display: inline-block; margin-right: 16px; width: auto; }
 .inline-form { display: flex; gap: 10px; align-items: end; margin-bottom: 16px; }
-button { background: var(--color-accent); color: var(--color-text); border: none; padding: 8px 14px; border-radius: var(--radius-sm); cursor: pointer; font-weight: 600; }
-button.danger { background: var(--color-danger); }
+/* Buttons: neutral dark by default (JudgeDesk's control surface). A
+   form's submit button, and anything marked .button-primary, gets the
+   theme accent fill with --color-on-accent text (dark on yellow).
+   Destructive ones are red. */
+button {
+  background: var(--color-control); color: var(--color-text);
+  border: 1px solid var(--color-border-strong);
+  padding: 8px 14px; border-radius: var(--radius-sm); cursor: pointer;
+  font-family: inherit; font-weight: 600;
+}
+button:hover { background: var(--color-control-active); border-color: var(--color-text-muted); }
+/* :where() keeps these at plain-"button" strength, so any button with a
+   class of its own further down still wins over them. */
+:where(form) button:where(:not([type="button"])), button.button-primary, .settings-save-btn {
+  background: var(--color-accent); color: var(--color-on-accent); border-color: var(--color-accent);
+}
+:where(form) button:where(:not([type="button"])):hover, button.button-primary:hover, .settings-save-btn:hover {
+  filter: brightness(1.08); background: var(--color-accent); border-color: var(--color-accent);
+}
+/* Small row-level submit buttons inside tables stay neutral -- a column
+   of yellow buttons on every row would drown out the scores. */
+:where(table.list, .scoring-table) :where(form) button:where(:not([type="button"]):not(.button-primary)) {
+  background: var(--color-control); color: var(--color-text); border-color: var(--color-border-strong); filter: none;
+}
+button.danger { background: var(--color-danger); color: var(--color-on-danger); border-color: var(--color-danger); }
+button.danger:hover { background: var(--color-danger); filter: brightness(1.1); }
+button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 button.tiny { padding: 2px 6px; font-size: 0.8em; }
 table.list button { padding: 4px 10px; font-size: 0.85em; }
 table.list button.tiny { padding: 2px 6px; }
@@ -231,12 +272,18 @@ table.list button.tiny { padding: 2px 6px; }
    from the page (keeping it visible/reversible until the final submit). */
 .review-import-row-removed { opacity: 0.45; text-decoration: line-through; }
 .review-import-row-removed input[type="text"] { text-decoration: line-through; }
-.badge { background: var(--color-danger); color: var(--color-text); padding: 3px 8px; border-radius: 3px; font-size: 0.85em; }
-.event-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--color-primary); margin-bottom: 16px; }
-.event-tab { padding: 8px 16px; background: var(--color-tint); color: var(--color-primary); text-decoration: none; border-radius: 6px 6px 0 0; font-weight: 600; font-size: 0.9em; }
-.event-tab.active { background: var(--color-primary); color: var(--color-text); }
-.round-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; }
-.round-tab { padding: 6px 14px; background: var(--color-surface); color: var(--color-accent); text-decoration: none; border: 1px solid var(--color-accent); border-radius: 16px; font-size: 0.85em; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+.badge { background: var(--color-live); color: #062910; padding: 3px 10px; border-radius: 4px; font-family: var(--font-display); font-weight: 800; font-size: 1em; letter-spacing: 1px; }
+.event-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--color-accent); margin-bottom: 16px; }
+.event-tab {
+  padding: 8px 16px; background: var(--color-control); color: var(--color-text-muted); text-decoration: none;
+  border: 1px solid var(--color-border); border-bottom: none; border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  font-family: var(--font-display); font-weight: 700; font-size: 1.05em; letter-spacing: 1px; text-transform: uppercase;
+}
+.event-tab:hover { color: var(--color-text); }
+.event-tab:visited { color: var(--color-text-muted); }
+.event-tab.active, .event-tab.active:visited { background: var(--color-accent); color: var(--color-on-accent); border-color: var(--color-accent); }
+.round-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.round-tab { padding: 6px 14px; background: var(--color-control); color: var(--color-text); text-decoration: none; border: 1px solid var(--color-border-strong); border-radius: 999px; font-size: 0.85em; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
 
 /* Small pill-style action links used inside tables (e.g. the Dashboard's
    "Manage rounds & scoring" / "Leaderboards" per-event links) --
@@ -247,22 +294,26 @@ table.list button.tiny { padding: 2px 6px; }
   display: inline-block;
   padding: 4px 12px;
   margin-right: 6px;
-  border: 1px solid var(--color-accent);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-control);
   border-radius: 999px;
-  color: var(--color-accent);
+  color: var(--color-text);
   font-size: 0.85em;
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
 }
-.row-action:hover { background: var(--color-accent); color: var(--color-text); }
+.row-action:visited { color: var(--color-text); }
+.row-action:hover { background: var(--color-accent); color: var(--color-on-accent); border-color: var(--color-accent); }
 .round-tab-name { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.round-tab.active { background: var(--color-accent); color: var(--color-text); }
+.round-tab:visited { color: var(--color-text); }
+.round-tab:hover { border-color: var(--color-text-muted); }
+.round-tab.active, .round-tab.active:visited { background: var(--color-accent); color: var(--color-on-accent); border-color: var(--color-accent); }
 .build-stamp { text-align: center; color: var(--color-text-muted); font-size: 0.75em; padding: 20px 0 10px; }
 .live-form { display: flex; gap: 6px; align-items: center; }
 .live-form label { color: var(--color-text); font-size: 0.8em; font-weight: 600; display: flex; gap: 6px; align-items: center; }
 .live-form select { padding: 3px 5px; border-radius: 3px; max-width: 200px; font-size: 0.9em; }
-.live-form button { padding: 4px 10px; font-size: 0.8em; background: var(--color-danger); }
+.live-form button { padding: 4px 10px; font-size: 0.8em; background: var(--color-danger); color: var(--color-on-danger); border-color: var(--color-danger); }
 
 /* Live Event/Round buttons: a slow yellow flash when nothing's live
    yet at that level (event, or round within a live event) -- easy to
@@ -281,8 +332,8 @@ table.list button.tiny { padding: 2px 6px; }
   animation: none;
 }
 @keyframes live-btn-flash {
-  0%, 100% { background: var(--color-danger); color: var(--color-text); }
-  50% { background: var(--color-warning-solid); color: var(--color-text); }
+  0%, 100% { background: var(--color-danger); color: var(--color-on-danger); }
+  50% { background: var(--color-warning-solid); color: #2a1400; }
 }
 .round-num-tag { opacity: 0.7; font-size: 0.85em; white-space: nowrap; flex-shrink: 0; }
 .no-rounds-note { color: var(--color-text-muted); font-size: 0.8em; }
@@ -300,14 +351,14 @@ tr.round-row input, tr.round-row select { cursor: default; }
 .back-to-top {
   position: fixed; bottom: 24px; right: 24px; z-index: 300;
   width: 44px; height: 44px; border-radius: 50%;
-  background: var(--color-accent); color: var(--color-text); text-decoration: none;
+  background: var(--color-accent); color: var(--color-on-accent); text-decoration: none;
   display: flex; align-items: center; justify-content: center;
   font-size: 1.3em; box-shadow: 0 2px 8px rgba(0,0,0,0.3);
   opacity: 0; pointer-events: none; transition: opacity 0.2s;
 }
 .back-to-top.visible { opacity: 0.85; pointer-events: auto; }
 .back-to-top:hover { opacity: 1; }
-.button-primary { font-size: 1.05em; padding: 10px 18px; }
+.button-primary { font-size: 1.05em; padding: 10px 18px; background: var(--color-accent); color: var(--color-on-accent); border-color: var(--color-accent); }
 .editable-cell { min-width: 160px; }
 .edit-field {
   display: block; width: 100%; border: 1px solid transparent; background: transparent;
@@ -331,7 +382,7 @@ tr.round-row input, tr.round-row select { cursor: default; }
 .edit-field:disabled { background: var(--color-surface-alt); cursor: not-allowed; border-color: transparent; }
 .edit-field:disabled:hover { border-color: transparent; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; }
-.whos-up-card { background: var(--color-warning-bg); padding: 20px; border-radius: var(--radius-md); border: 2px solid var(--color-danger); max-width: 400px; }
+.whos-up-card { background: var(--color-live-bg); padding: 20px; border-radius: 0 var(--radius-md) var(--radius-md) 0; border: 1px solid var(--color-border); border-left: 6px solid var(--color-live); max-width: 400px; }
 /* Team roping: header and heeler shown side by side with equal
    weight, rather than one big name and the other squeezed into a
    small "Partner:" aside with no hometown at all. */
@@ -355,19 +406,19 @@ tr.round-row input, tr.round-row select { cursor: default; }
    page the scorekeeper happens to be on. */
 .xml-export-warning {
   background: var(--color-danger);
-  color: var(--color-text);
+  color: var(--color-on-danger);
   padding: 10px 24px;
   font-size: 0.9em;
   font-weight: 600;
   text-align: center;
 }
-.xml-export-warning a { color: var(--color-text); text-decoration: underline; }
+.xml-export-warning a { color: var(--color-on-danger); text-decoration: underline; }
 .score-form { display: flex; gap: 6px; }
 .score-form input[type=text] { width: 90px; }
-a.button { display: inline-block; background: var(--color-accent); color: var(--color-text); padding: 8px 14px; border-radius: var(--radius-sm); text-decoration: none; margin-right: 10px; }
+a.button, a.button:visited { display: inline-block; background: var(--color-accent); color: var(--color-on-accent); font-weight: 600; padding: 8px 14px; border-radius: var(--radius-sm); text-decoration: none; margin-right: 10px; }
 .hint { background: var(--color-surface-alt); border: 1px solid var(--color-border); padding: 10px 14px; border-radius: var(--radius-sm); font-size: 0.9em; margin-bottom: 14px; }
 .hint code { background: var(--color-surface); padding: 1px 5px; border-radius: 3px; border: 1px solid var(--color-border); }
-.score-input { width: 90px; padding: 4px; font-size: 1.05em; font-weight: 600; text-align: center; border: 2px solid var(--color-border); border-radius: var(--radius-sm); transition: background 0.2s, border-color 0.2s; }
+.score-input { width: 90px; padding: 4px; font-family: var(--font-display); font-size: 1.35em; font-weight: 800; text-align: center; border: 2px solid var(--color-border); border-radius: var(--radius-sm); transition: background 0.2s, border-color 0.2s; }
 .score-input:focus { outline: none; border-color: var(--color-accent); background: var(--color-surface-alt); }
 /* State colours: !important so they show over the general dark input
    rule near the top of this file, which otherwise outranks them. */
@@ -452,24 +503,24 @@ a.button { display: inline-block; background: var(--color-accent); color: var(--
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);
   font-size: 0.78em; font-weight: 700; color: var(--color-text); cursor: pointer;
 }
-.draw-judge-pen-grid button:hover { background: var(--color-accent); color: #fff; }
+.draw-judge-pen-grid button:hover { background: var(--color-accent); color: var(--color-on-accent); }
 .draw-judge-pen-clear-all {
   grid-column: 2 / span 2; grid-row: 3;
   color: var(--color-danger) !important; font-size: 0.75em !important;
 }
-.draw-judge-pen-clear-all:hover { background: var(--color-danger) !important; color: #fff !important; }
+.draw-judge-pen-clear-all:hover { background: var(--color-danger) !important; color: var(--color-on-danger) !important; }
 .draw-finalize-btn { margin-top: 6px; }
 .draw-finalize-btn[disabled] { opacity: 0.5; cursor: not-allowed; }
 button.draw-use-judges-btn { margin-top: 6px; background: transparent; color: var(--color-danger); border: 1px solid var(--color-danger); }
 .draw-finalize-status { font-size: 0.7em; color: var(--color-text-muted); display: block; margin-top: 2px; max-width: 140px; }
-tr.live { background: var(--color-warning-bg) !important; }
+tr.live { background: var(--color-live-bg) !important; }
 
 /* Current Contestant panel */
 .contestant-panel {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-left: 4px solid var(--color-accent);
-  border-radius: var(--radius-lg);
+  border-left: 6px solid var(--color-live);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
   padding: 18px 22px;
   margin-bottom: 12px;
   box-shadow: 0 8px 24px rgba(0,0,0,0.35);
@@ -480,7 +531,7 @@ tr.live { background: var(--color-warning-bg) !important; }
   border-radius: var(--radius-lg);
   padding: 16px 22px;
   margin-bottom: 12px;
-  color: var(--color-accent);
+  color: var(--color-text-muted);
   font-style: italic;
   text-align: center;
 }
@@ -498,7 +549,7 @@ tr.live { background: var(--color-warning-bg) !important; }
 .cp-header-left { display: flex; gap: 14px; align-items: center; }
 .cp-event-context {
   font-weight: 700;
-  color: var(--color-primary);
+  color: var(--color-accent);
   background: var(--color-surface-alt);
   padding: 2px 10px;
   border-radius: 10px;
@@ -507,9 +558,9 @@ tr.live { background: var(--color-warning-bg) !important; }
 }
 .cp-hide-form { margin: 0; }
 .cp-hide-btn {
-  background: transparent;
-  color: var(--color-accent);
-  border: 1px solid var(--color-accent);
+  background: var(--color-control);
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border-strong);
   padding: 2px 10px;
   font-size: 0.85em;
   font-weight: 700;
@@ -518,18 +569,18 @@ tr.live { background: var(--color-warning-bg) !important; }
   border-radius: 12px;
   cursor: pointer;
 }
-.cp-hide-btn:hover { background: var(--color-tint); }
+.cp-hide-btn:hover { background: var(--color-control); }
 .contestant-panel-collapsed {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: var(--color-tint);
-  border: 1px dashed var(--color-accent);
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border-strong);
   border-radius: 8px;
   padding: 8px 16px;
   margin-bottom: 12px;
   font-size: 0.9em;
-  color: var(--color-primary);
+  color: var(--color-text-muted);
 }
 .contestant-panel-collapsed form { margin: 0; }
 .contestant-panel-collapsed button { font-size: 0.85em; padding: 4px 12px; }
@@ -540,8 +591,8 @@ tr.live { background: var(--color-warning-bg) !important; }
   align-items: center;
 }
 .cp-body > div { min-width: 0; }
-.cp-name-block .cp-name { font-size: 2em; font-weight: 800; color: var(--color-text); line-height: 1.15; word-break: break-word; }
-.cp-name-block .cp-hometown { font-size: 1.1em; color: var(--color-accent); font-weight: 600; margin-top: 2px; }
+.cp-name-block .cp-name { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.5px; font-size: 2.6em; font-weight: 800; color: var(--color-text); line-height: 1.15; word-break: break-word; }
+.cp-name-block .cp-hometown { font-size: 1.1em; color: var(--color-text-muted); font-weight: 600; margin-top: 2px; }
 /* Only ever shown for judged events, before a score exists, when
    taking over 1st actually hinges on a specific number -- see
    _to_lead_for. Empty the rest of the time (:not(:empty) pattern used
@@ -559,11 +610,11 @@ tr.live { background: var(--color-warning-bg) !important; }
   font-size: 0.75em;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  color: var(--color-accent);
+  color: var(--color-text-muted);
   font-weight: 700;
   margin-bottom: 2px;
 }
-.cp-stock-value { font-size: 1.3em; font-weight: 700; color: var(--color-text); word-break: break-word; }
+.cp-stock-value { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.5px; font-size: 1.7em; font-weight: 700; color: var(--color-text); word-break: break-word; }
 .cp-stock-sub { font-size: 0.95em; color: var(--color-text-muted); }
 /* Team roping: the heeler is a person, not a stock animal -- matches
    .cp-name-block's typography exactly (2em bold name, accent-colored
@@ -571,11 +622,11 @@ tr.live { background: var(--color-warning-bg) !important; }
    the smaller/muted sizing appropriate for a draw animal's name. Only
    applied when this modifier class is present (see cpRender() in
    event_detail.html), so non-team events keep the original sizing. */
-.cp-stock-block-team .cp-stock-value { font-size: 2em; font-weight: 800; }
-.cp-stock-block-team .cp-stock-sub { font-size: 1.1em; color: var(--color-accent); font-weight: 600; margin-top: 2px; }
+.cp-stock-block-team .cp-stock-value { font-size: 2.6em; font-weight: 800; }
+.cp-stock-block-team .cp-stock-sub { font-size: 1.1em; color: var(--color-text-muted); font-weight: 600; margin-top: 2px; }
 .cp-score-block { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; max-width: 100%; }
 .cp-score-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; }
-.cp-score-input { font-size: 1.6em; width: 140px; padding: 8px; text-align: center; flex: 0 0 auto; }
+.cp-score-input { font-family: var(--font-display); font-weight: 800; color: var(--color-accent) !important; font-size: 2.2em; width: 150px; padding: 8px; text-align: center; flex: 0 0 auto; }
 .cp-penalty-buttons { position: relative; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; max-width: 100%; }
 .penalty-controls { position: relative; display: inline-block; }
 .cp-pending-penalty {
@@ -640,13 +691,13 @@ tr.live { background: var(--color-warning-bg) !important; }
 .cp-judges {
   margin-top: 16px;
   padding-top: 14px;
-  border-top: 1px solid var(--color-tint);
+  border-top: 1px solid var(--color-border);
 }
 .cp-judges-label {
   font-size: 0.75em;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  color: var(--color-accent);
+  color: var(--color-text-muted);
   font-weight: 700;
   margin-bottom: 8px;
 }
@@ -667,7 +718,7 @@ tr.live { background: var(--color-warning-bg) !important; }
   font-size: 0.7em;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  color: var(--color-accent);
+  color: var(--color-text-muted);
   font-weight: 700;
   margin-bottom: 4px;
 }
@@ -684,6 +735,7 @@ tr.live { background: var(--color-warning-bg) !important; }
   margin-bottom: 3px;
 }
 .cp-judge-outcome-flag { background: #b23c2e; }
+.cp-judge-outcome { color: var(--color-on-danger); }
 
 .cp-finalize-row { margin-top: 12px; text-align: center; }
 .cp-finalize-btn {
@@ -692,30 +744,80 @@ tr.live { background: var(--color-warning-bg) !important; }
   font-size: 1em;
   font-weight: 700;
   background: var(--color-success);
-  color: var(--color-text);
+  border-color: var(--color-success);
+  color: #062910;
+  font-family: var(--font-display);
+  font-size: 1.25em;
+  letter-spacing: 1px;
+  text-transform: uppercase;
 }
-.cp-finalize-btn:disabled { background: var(--color-border); cursor: not-allowed; }
-.cp-take-rr-btn { background: var(--color-danger); margin-top: 8px; }
+.cp-finalize-btn:disabled { background: var(--color-control); border-color: var(--color-border); color: var(--color-text-muted); cursor: not-allowed; }
+.cp-take-rr-btn { background: var(--color-danger); border-color: var(--color-danger); color: var(--color-on-danger); margin-top: 8px; }
 .cp-resolve-vr-btn { background: var(--color-success); margin-top: 8px; }
 /* Way back to the judges' total while a typed score overrides them --
    deliberately not green like Finalize, so it doesn't read as the
    normal "save" action. */
 .cp-use-judges-btn { background: transparent; color: var(--color-danger); border: 1px solid var(--color-danger); margin-top: 8px; }
-.resolve-vr-btn { background: var(--color-success); color: var(--color-text); }
-.cp-finalize-status { font-size: 0.85em; color: var(--color-accent); margin: 6px 0 0; }
+.resolve-vr-btn { background: var(--color-success); border-color: var(--color-success); color: #062910; }
+.cp-finalize-status { font-size: 0.85em; color: var(--color-text-muted); margin: 6px 0 0; }
 
 .cp-nav {
   display: flex;
   gap: 10px;
   margin-top: 16px;
-  border-top: 1px solid var(--color-tint);
+  border-top: 1px solid var(--color-border);
   padding-top: 14px;
 }
-.cp-nav-btn { flex: 1; font-size: 1.05em; padding: 10px; }
-.cp-nav-btn:disabled { background: var(--color-border); cursor: not-allowed; }
+.cp-nav-btn { flex: 1; font-size: 1.15em; padding: 10px; font-family: var(--font-display); font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
 @media (max-width: 900px) {
   .cp-body { grid-template-columns: 1fr; gap: 12px; }
 }
+
+/* Pinned Who's Up panel. Sticks just under the top bar + event/round
+   tabs (--sticky-offset is set by positionSubnav() in base.html) so it
+   stays on screen however far down the draw you scroll. Once it's
+   pinned, .is-compact squeezes it into a short strip -- name, stock,
+   score, judges, Finalize and Prev/Next all still there -- so it
+   doesn't eat half the screen. Back at the top it opens up again. */
+.contestant-panel {
+  position: sticky;
+  top: var(--sticky-offset, 0px);
+  z-index: 150;
+}
+.contestant-panel.is-compact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px;
+  grid-template-areas: "body nav" "judges nav";
+  column-gap: 16px;
+  row-gap: 8px;
+  padding: 10px 16px;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  box-shadow: 0 10px 24px rgba(0,0,0,0.7);
+}
+.contestant-panel.is-compact .cp-header { display: none; }
+.contestant-panel.is-compact .cp-body { grid-area: body; gap: 16px; }
+.contestant-panel.is-compact .cp-name-block .cp-name { font-size: 1.7em; }
+.contestant-panel.is-compact .cp-name-block .cp-hometown { font-size: 0.9em; margin-top: 0; }
+.contestant-panel.is-compact .cp-to-lead { font-size: 0.85em; margin-top: 0; }
+.contestant-panel.is-compact .cp-stock-block .cp-stock-label { font-size: 0.7em; margin-bottom: 0; }
+.contestant-panel.is-compact .cp-stock-value { font-size: 1.3em; }
+.contestant-panel.is-compact .cp-stock-block-team .cp-stock-value { font-size: 1.7em; }
+.contestant-panel.is-compact .cp-score-input { font-size: 1.6em; padding: 4px; width: 130px; }
+.contestant-panel.is-compact .cp-judges {
+  grid-area: judges; margin-top: 0; padding-top: 8px;
+  display: flex; gap: 10px; align-items: center;
+}
+.contestant-panel.is-compact .cp-judges-label { display: none; }
+.contestant-panel.is-compact .cp-judges-grid { flex: 1; gap: 6px; }
+.contestant-panel.is-compact .cp-judge-card { padding: 3px 8px; }
+.contestant-panel.is-compact .cp-finalize-row { margin-top: 0; flex: 0 0 240px; }
+.contestant-panel.is-compact .cp-finalize-btn { padding: 6px; font-size: 1.05em; }
+.contestant-panel.is-compact .cp-finalize-status { font-size: 0.75em; margin-top: 2px; }
+.contestant-panel.is-compact .cp-nav {
+  grid-area: nav; flex-direction: column; gap: 6px;
+  margin-top: 0; padding-top: 0; border-top: none; justify-content: center;
+}
+.contestant-panel.is-compact .cp-nav-btn { padding: 6px; font-size: 1em; }
 
 /* Hover/tap tooltip -- replaces the old always-visible .hint boxes so
    explanatory text is available on demand but doesn't eat screen space
@@ -728,16 +830,20 @@ tr.live { background: var(--color-warning-bg) !important; }
   width: 19px;
   height: 19px;
   border-radius: 50%;
-  background: var(--color-accent);
-  color: var(--color-text);
-  font-size: 0.75em;
+  background: var(--color-control);
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-text-muted);
+  font-family: var(--font-system);
+  font-size: 0.75rem;
+  letter-spacing: 0;
+  text-transform: none;
   font-weight: 700;
   cursor: help;
   vertical-align: middle;
   margin-left: 6px;
   user-select: none;
 }
-.tip:hover, .tip:focus, .tip.open { background: var(--color-primary); outline: none; }
+.tip:hover, .tip:focus, .tip.open { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); outline: none; }
 .tip-bubble {
   display: none;
   position: absolute;
@@ -773,6 +879,7 @@ h1 .tip { font-size: 0.5em; }
   flex-wrap: wrap;
   gap: 10px;
 }
+.event-header { margin-bottom: 10px; }
 .event-header h1 { margin: 0; }
 .lock-form { display: flex; align-items: center; gap: 4px; margin: 0; }
 .lock-toggle-btn {
@@ -963,9 +1070,13 @@ tr.draggable-row.drag-over-bottom { box-shadow: inset 0 -2px 0 0 var(--color-acc
 .js-combined-rider, .js-combined-stock, .js-official { font-weight: 700; text-align: center; }
 
 /* ---------- Money: paytables and event payouts ---------- */
-button.secondary { background: transparent; color: var(--color-primary); border: 1px solid var(--color-primary); }
-a.button-link { display: inline-block; background: var(--color-primary); color: var(--color-text); padding: 8px 14px;
+button.secondary, :where(form) button.secondary { background: var(--color-control); color: var(--color-text); border: 1px solid var(--color-border-strong); }
+a.button-link, a.button-link:visited { display: inline-block; background: var(--color-accent); color: var(--color-on-accent); padding: 8px 14px;
   border-radius: var(--radius-sm); text-decoration: none; font-weight: 600; }
+/* Same rule as row buttons: links styled as buttons inside a table row
+   stay neutral so a column of them doesn't light up yellow. */
+table.list a.button-link, table.list a.button-link:visited { background: var(--color-control); color: var(--color-text); border: 1px solid var(--color-border-strong); }
+table.list a.button-link:hover { border-color: var(--color-text-muted); }
 a.button-link.tiny { padding: 2px 8px; font-size: 0.8em; font-weight: 500; }
 .money-off-note { background: var(--color-warning-bg); border: 1px solid var(--color-warning-solid); padding: 10px;
   border-radius: var(--radius-sm); }
@@ -1070,11 +1181,11 @@ tr.row-just-added td { background: rgba(77, 124, 254, .14); transition: backgrou
 .cf-part { display: inline-flex; align-items: center; gap: 2px; }
 .cf-text { width: auto !important; min-width: 2ch; padding: 3px 4px !important; font-family: monospace; }
 .cf-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px;
-           background: var(--color-primary); color: #fff; cursor: grab; user-select: none; font-size: 0.9em; }
-.cf-chip.cf-over { outline: 2px dashed #fff; }
+           background: var(--color-accent); color: var(--color-on-accent); cursor: grab; user-select: none; font-size: 0.9em; }
+.cf-chip.cf-over { outline: 2px dashed var(--color-text); }
 .cf-chip button { padding: 0 6px; font-size: 0.85em; line-height: 1.6; border-radius: 999px; background: rgba(0,0,0,0.25);
-                  color: #fff; border: none; }
-.cf-chip .cf-aa.on { background: #fff; color: var(--color-primary); }
+                  color: var(--color-on-accent); border: none; }
+.cf-chip .cf-aa.on { background: var(--color-on-accent); color: var(--color-accent); }
 .cf-raw-label { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 0.85em; }
 .cf-raw { font-family: monospace; flex: 1; }
 .cf-preview { margin-top: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-family: monospace; }

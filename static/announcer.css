@@ -8,11 +8,16 @@
    (see the inline <style> override in announcer.html), so outlines and
    headers on this screen always match whatever the main app's theme is.
    The values below are just the fallback if that override is ever
-   missing. */
+   missing. Panels, borders and the green "who's up" stripe follow
+   JudgeDesk's look; the accent is only used for headings and scores. */
 :root {
-  --announcer-bg: #0d0d0d;
-  --announcer-accent: #4f7cff;
-  --announcer-text: #ffffff;
+  --announcer-bg: #000000;
+  --announcer-panel: #0d0f12;
+  --announcer-border: #2a2f36;
+  --announcer-live: #2ecc71;
+  --announcer-accent: #ffcc00;
+  --announcer-text: #f5f5f5;
+  --announcer-display: "Barlow Condensed", -apple-system, "Segoe UI", Arial, sans-serif;
   /* Two dimmed-white tiers for secondary/de-emphasized text -- still
      unambiguously "white", just faded for visual hierarchy so a whole
      screen of pure #fff doesn't flatten into one indistinguishable
@@ -23,6 +28,10 @@
   --announcer-text-muted: rgba(255, 255, 255, 0.62);
   --announcer-text-faint: rgba(255, 255, 255, 0.42);
 }
+/* JudgeDesk's condensed font, bundled (works offline). */
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-800-normal.woff2") format("woff2"); font-weight: 800; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-900-normal.woff2") format("woff2"); font-weight: 900; }
 * { box-sizing: border-box; }
 html, body {
   margin: 0;
@@ -44,12 +53,14 @@ html, body {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  border-bottom: 2px solid var(--announcer-accent);
+  border-bottom: 1px solid var(--announcer-border);
   padding-bottom: 10px;
 }
 .announcer-topbar h1 {
   margin: 0;
-  font-size: 1.4em;
+  font-family: var(--announcer-display);
+  font-weight: 900;
+  font-size: 2em;
   letter-spacing: 0.04em;
   color: var(--announcer-accent);
   text-transform: uppercase;
@@ -58,14 +69,10 @@ html, body {
 
 /* ---------- Current contestant (the big one) ---------- */
 .announcer-current {
-  /* Solid fallback first for browsers without color-mix(), then the
-     adaptive version -- a slightly lighter card tone derived from
-     whatever background color is chosen, rather than a second color
-     someone would have to pick and keep coordinated by hand. */
-  background: #1a1a1a;
-  background: color-mix(in srgb, var(--announcer-bg) 100%, white 8%);
-  border: 2px solid var(--announcer-accent);
-  border-radius: 10px;
+  background: var(--announcer-panel);
+  border: 1px solid var(--announcer-border);
+  border-left: 8px solid var(--announcer-live);
+  border-radius: 0 10px 10px 0;
   padding: 22px 28px;
   display: flex;
   justify-content: space-between;
@@ -80,7 +87,10 @@ html, body {
 }
 .announcer-current-id { flex: 1 1 320px; min-width: 260px; }
 .announcer-current-name {
-  font-size: 2.6em;
+  font-family: var(--announcer-display);
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  font-size: 3.4em;
   font-weight: 800;
   line-height: 1.05;
   margin: 0 0 4px;
@@ -99,7 +109,9 @@ html, body {
   margin-bottom: 2px;
 }
 .announcer-team-name {
-  font-size: 1.8em;
+  font-family: var(--announcer-display);
+  text-transform: uppercase;
+  font-size: 2.4em;
   font-weight: 800;
   line-height: 1.1;
 }
@@ -121,8 +133,8 @@ html, body {
   color: var(--announcer-text-muted);
   margin-bottom: 4px;
 }
-.announcer-stat-value { display: block; font-size: 2em; font-weight: 700; color: var(--announcer-text); }
-.announcer-stat-value.rank { color: #6fbf73; }
+.announcer-stat-value { display: block; font-family: var(--announcer-display); font-size: 2.6em; font-weight: 800; line-height: 1.05; color: var(--announcer-accent); }
+.announcer-stat-value.rank { color: var(--announcer-text); }
 .announcer-stat-value-small { font-size: 1.3em; }
 
 /* ---------- Per-judge breakdown strip ---------- */
@@ -132,9 +144,8 @@ html, body {
   gap: 10px;
 }
 .announcer-judge-card {
-  background: #171717;
-  background: color-mix(in srgb, var(--announcer-bg) 100%, white 5%);
-  border: 1px solid var(--announcer-accent);
+  background: var(--announcer-panel);
+  border: 1px solid var(--announcer-border);
   border-radius: 6px;
   padding: 8px 14px;
   display: flex;
@@ -152,7 +163,7 @@ html, body {
 .announcer-judge-marks { display: flex; gap: 10px; font-variant-numeric: tabular-nums; }
 .announcer-judge-marks span { color: var(--announcer-text); }
 .announcer-judge-outcome {
-  color: #e8846b;
+  color: #ff8c1a;
   font-weight: 700;
   text-transform: uppercase;
   font-size: 0.9em;
@@ -172,10 +183,9 @@ html, body {
 }
 
 .announcer-panel {
-  background: #171717;
-  background: color-mix(in srgb, var(--announcer-bg) 100%, white 5%);
-  border: 1px solid var(--announcer-accent);
-  border-radius: 8px;
+  background: var(--announcer-panel);
+  border: 1px solid var(--announcer-border);
+  border-radius: 10px;
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
@@ -183,12 +193,13 @@ html, body {
 }
 .announcer-panel h2 {
   margin: 0 0 10px;
-  font-size: 1.6em;
+  font-family: var(--announcer-display);
+  font-size: 2em;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--announcer-accent);
-  border-bottom: 1px solid var(--announcer-accent);
+  border-bottom: 1px solid var(--announcer-border);
   padding-bottom: 8px;
 }
 .announcer-panel-empty { color: var(--announcer-text-faint); font-style: italic; font-size: 0.95em; }
@@ -199,13 +210,7 @@ html, body {
   align-items: baseline;
   gap: 10px;
   padding: 5px 0;
-  /* A faded version of the theme accent rather than full strength --
-     this divider repeats once per row, so a full-saturation accent
-     line under every single entry would be a lot more visual noise
-     than the topbar/card/panel borders above, which only appear once
-     each. Still "follows the theme", just toned down for a divider
-     used this many times on the same screen. */
-  border-bottom: 1px solid color-mix(in srgb, var(--announcer-accent) 35%, transparent);
+  border-bottom: 1px solid var(--announcer-border);
   font-size: 1.05em;
 }
 .announcer-board li:last-child { border-bottom: none; }
@@ -237,16 +242,16 @@ html, body {
      inside it. */
   white-space: nowrap;
 }
-.announcer-board-score { flex: 0 0 auto; font-weight: 700; color: var(--announcer-text); font-variant-numeric: tabular-nums; }
+.announcer-board-score { flex: 0 0 auto; font-family: var(--announcer-display); font-size: 1.3em; font-weight: 800; color: var(--announcer-text); font-variant-numeric: tabular-nums; }
 
 .announcer-stock-sub { color: var(--announcer-text-muted); font-size: 0.85em; display: block; }
 
 /* Judge marks the official score doesn't come from (typed by hand) --
    same red "being ignored" marking as the draw sheet. */
-.announcer-judge-card.announcer-judge-ignored { border-color: #e5484d; }
+.announcer-judge-card.announcer-judge-ignored { border-color: #e74c3c; }
 .announcer-judge-card.announcer-judge-ignored .announcer-judge-marks span,
 .announcer-judge-card.announcer-judge-ignored .announcer-judge-outcome { color: #ff6b6b; }
 
 /* Money won on a board row (only when money is turned on). */
-.announcer-board-money { color: #3ecf7a; font-weight: 700; margin-left: auto; padding: 0 12px; white-space: nowrap; }
-.announcer-stat-value.money { color: #3ecf7a; }
+.announcer-board-money { color: #2ecc71; font-weight: 700; margin-left: auto; padding: 0 12px; white-space: nowrap; }
+.announcer-stat-value.money { color: #2ecc71; }

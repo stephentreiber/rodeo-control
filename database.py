@@ -171,7 +171,7 @@ DEFAULT_SETTINGS = {
     # surfaces and to stay clearly distinct from the fixed semantic
     # colors (danger red, success green, warning/penalty gold) so a
     # theme choice can never be mistaken for one of those.
-    "color_preset": "blue",
+    "color_preset": "yellow",
     # Money won (paytables, round/average money, money leaderboards).
     # Off by default: with it off, no money shows anywhere and the money
     # XML files are written with every tag present but blank.

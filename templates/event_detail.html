@@ -55,6 +55,7 @@
 <div class="contestant-panel-waiting" id="contestant-panel-waiting" {{ ('' if not panel_entries else 'style="display:none;"')|safe }}>
   No one is currently set as Who's Up.
 </div>
+<div id="contestant-panel-sentinel" aria-hidden="true"></div>
 <div class="contestant-panel" id="contestant-panel" {{ ('style="display:none;"' if not panel_entries else '')|safe }}>
   <div class="cp-header">
     <div class="cp-header-left">
@@ -2270,6 +2271,31 @@ document.addEventListener('click', function(e) {
         location.reload();
       });
   }
+})();
+
+// Pinned Who's Up panel: compact once it's stuck under the tabs, full
+// size again back at the top (see .contestant-panel.is-compact in
+// style.css). The sentinel sits just above the panel, so its position
+// doesn't move when the panel changes height -- no flicker at the edge.
+// Also keeps rows from hiding underneath the panel when Enter moves
+// focus down the draw (scroll-padding-top).
+(function() {
+  const panel = document.getElementById('contestant-panel');
+  const sentinel = document.getElementById('contestant-panel-sentinel');
+  if (!panel || !sentinel) return;
+  function offset() {
+    return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sticky-offset')) || 0;
+  }
+  function update() {
+    const pinned = panel.style.display !== 'none' && sentinel.getBoundingClientRect().top < offset() - 4;
+    panel.classList.toggle('is-compact', pinned);
+    const extra = panel.style.display !== 'none' ? panel.offsetHeight : 0;
+    document.documentElement.style.scrollPaddingTop = (offset() + (pinned ? extra : 0) + 12) + 'px';
+  }
+  window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', update);
+  window.addEventListener('load', update);
+  update();
 })();
 </script>
 {% endblock %}

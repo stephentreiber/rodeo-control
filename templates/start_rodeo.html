@@ -3,7 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <title>Rodeo Control</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{# Fetch the display font before the CSS asks for it, so a new page (e.g.
+   switching rounds) never draws a frame in the fallback font first. #}
+{% for w in (700, 800, 900) %}<link rel="preload" href="{{ url_for('static', filename='fonts/barlow-condensed-latin-%d-normal.woff2' % w) }}" as="font" type="font/woff2" crossorigin>
+{% endfor %}<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 <style>
   /* Same per-installation theme override as base.html (see
      THEME_PRESETS in app.py) -- this page renders standalone (no

@@ -262,6 +262,43 @@ class MoneyTest(MoneyBase):
         self.assertTrue(money.round_status(self.conn, eid, 1)["complete"])
         self.assertEqual(money.round_money(self.conn, self.ev(eid), 1), {L(b): 1000})
 
+    def test_unused_re_ride_stock_does_not_hold_the_round(self):
+        eid, r = self.event(rounds=1)
+        self.assign(eid, 1, self.table([1000]))
+        a, b = self.comp("A"), self.comp("B")
+        blank1, blank2 = self.comp(""), self.comp("")
+        self.add_run(r[1], a, 85)
+        self.add_run(r[1], b, 80)
+        rr1 = self.add_run(r[1], blank1, None, "pending")
+        rr2 = self.add_run(r[1], blank2, None, "pending")
+        # Not marked as re-ride stock: two blank rows still hold it up.
+        self.assertFalse(money.round_status(self.conn, eid, 1)["complete"])
+        self.conn.execute("UPDATE entries SET is_reserve = 1 WHERE id IN (?, ?)", (rr1, rr2))
+        st = money.round_status(self.conn, eid, 1)
+        self.assertTrue(st["complete"])
+        self.assertEqual(money.round_money(self.conn, self.ev(eid), 1), {L(a): 1000})
+        # A rider put on the re-ride stock: that row counts again until ridden.
+        c = self.comp("C")
+        self.conn.execute("UPDATE entries SET competitor_id = ? WHERE id = ?", (c, rr1))
+        self.assertFalse(money.round_status(self.conn, eid, 1)["complete"])
+        self.conn.execute("UPDATE entries SET score_value = 86, status = 'scored' WHERE id = ?", (rr1,))
+        self.assertTrue(money.round_status(self.conn, eid, 1)["complete"])
+
+    def test_old_rodeos_mark_imported_rr_rows(self):
+        # A database from before is_reserve existed: blank-name, un-numbered
+        # rows (how RR rows were imported) get marked by the migration.
+        eid, r = self.event(rounds=1)
+        a, blank = self.comp("A"), self.comp("")
+        named = self.add_run(r[1], a, None, "pending")
+        rr = self.add_run(r[1], blank, None, "pending")
+        self.conn.commit()
+        self.conn.execute("ALTER TABLE entries DROP COLUMN is_reserve")
+        self.conn.commit()
+        database.init_db()
+        flags = dict(self.conn.execute("SELECT id, is_reserve FROM entries").fetchall())
+        self.assertEqual(flags[rr], 1)
+        self.assertEqual(flags[named], 0)
+
     def test_short_go_pays_its_own_table(self):
         eid, r = self.event(rounds=2)
         self.assign(eid, 1, self.table([1000]))

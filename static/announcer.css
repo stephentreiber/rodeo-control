@@ -29,9 +29,9 @@
   --announcer-text-faint: rgba(255, 255, 255, 0.42);
 }
 /* JudgeDesk's condensed font, bundled (works offline). */
-@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
-@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-800-normal.woff2") format("woff2"); font-weight: 800; }
-@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-900-normal.woff2") format("woff2"); font-weight: 900; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-800-normal.woff2") format("woff2"); font-weight: 800; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-900-normal.woff2") format("woff2"); font-weight: 900; font-display: block; }
 * { box-sizing: border-box; }
 html, body {
   margin: 0;

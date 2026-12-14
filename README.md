@@ -713,6 +713,15 @@ rounds differently (e.g. **Apply Round #** to set every perf and slack of
 a one-go rodeo to Round 1). In team roping the stock column is the
 heeler. `RR` rows become blank reserve rows with their stock.
 
+**Re-ride stock (RR rows).** Every imported reserve row comes in marked as
+re-ride stock: its Draw # shows an orange **RR**, and so does the **RR**
+button at the end of the row. While nobody is on it, an RR row doesn't hold
+up the round, so round money pays once everyone else has a result. Type a
+rider's name into it and it counts like any other row until it's ridden.
+Click the **RR** button on any row to mark it as re-ride stock (or click a
+lit one to make it a normal row again), for example a blank row you added
+yourself or a draw whose re-ride stock didn't come in marked.
+
 **PDF draw sheets**: text-based PDFs are read directly. A page that turns
 out to be a scanned image (no text layer) is automatically read with OCR
 instead — you'll see a warning flagging exactly which page(s) needed OCR, so

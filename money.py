@@ -340,7 +340,13 @@ def round_status(conn, event_id, round_number):
     rows = conn.execute(
         """SELECT e.id, COALESCE(e.status, 'pending') as status
            FROM entries e JOIN rounds r ON e.round_id = r.id
-           WHERE r.event_id = ? AND r.round_number = ?""",
+           JOIN competitors c ON c.id = e.competitor_id
+           WHERE r.event_id = ? AND r.round_number = ?
+             -- Re-ride stock nobody has been put on yet: not a ride, so it
+             -- never holds the round up. Once a rider's name is on it, it
+             -- counts like any other row.
+             AND NOT (COALESCE(e.is_reserve, 0) = 1 AND TRIM(COALESCE(c.name, '')) = ''
+                      AND COALESCE(e.status, 'pending') = 'pending')""",
         (event_id, round_number),
     ).fetchall()
     if not rows:

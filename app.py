@@ -32,6 +32,22 @@ import custom_fields
 app = Flask(__name__)
 app.secret_key = "rodeo-local-app-secret"
 
+# The bundled fonts never change, so let the browser keep them for a year
+# instead of re-checking on every page load. Without this, each new page
+# (switching rounds, say) briefly drew headings in the fallback font while
+# the font was re-checked. Everything else in /static keeps Flask's
+# default, so CSS/JS changes from an update show up straight away.
+_flask_max_age = app.get_send_file_max_age
+
+
+def _static_max_age(filename):
+    if filename and filename.replace("\\", "/").startswith("fonts/"):
+        return 365 * 24 * 3600
+    return _flask_max_age(filename)
+
+
+app.get_send_file_max_age = _static_max_age
+
 # JudgeDesk (see judgedesk_server.py): the judging app's browser screens at
 # /judgedesk/ and its WebSocket at /ws.
 # If flask-sock isn't installed yet, Rodeo Control still runs and
@@ -952,7 +968,7 @@ def event_detail(eid):
         entries = conn.execute(
             """
             SELECT e.id, e.round_id, e.competitor_id, e.draw_order, e.draw_number,
-                   e.score_value, e.status, e.updated_at, e.re_ride_taken, e.penalty_note, e.pending_score,
+                   e.score_value, e.status, e.updated_at, e.re_ride_taken, e.is_reserve, e.penalty_note, e.pending_score,
                    c.name, c.hometown, COALESCE(e.partner_id, c.partner_id) as partner_id, e.entry_no,
                    COALESCE(pc.name, c.partner) as partner,
                    pc.hometown as partner_hometown,
@@ -973,7 +989,7 @@ def event_detail(eid):
         entries = conn.execute(
             """
             SELECT e.id, e.round_id, e.competitor_id, e.draw_order, e.draw_number,
-                   e.score_value, e.status, e.updated_at, e.re_ride_taken, e.penalty_note, e.pending_score,
+                   e.score_value, e.status, e.updated_at, e.re_ride_taken, e.is_reserve, e.penalty_note, e.pending_score,
                    c.name, c.hometown, COALESCE(e.partner_id, c.partner_id) as partner_id, e.entry_no,
                    COALESCE(pc.name, c.partner) as partner,
                    pc.hometown as partner_hometown,
@@ -2180,6 +2196,31 @@ def remove_entry(eid):
     if event_id:
         return redirect(url_for("event_detail", eid=event_id, round=rid))
     return redirect(url_for("index"))
+
+
+@app.route("/entries/<int:eid>/reserve", methods=["POST"])
+def toggle_reserve(eid):
+    """Marks / unmarks a draw row as re-ride stock (the RR button on the
+    draw sheet). An RR row with nobody on it doesn't hold up the round
+    being complete, so round money can pay; see money.round_status."""
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT e.round_id, e.is_reserve, r.event_id, r.locked FROM entries e "
+        "JOIN rounds r ON e.round_id = r.id WHERE e.id = ?",
+        (eid,),
+    ).fetchone()
+    if not row:
+        conn.close()
+        return redirect(url_for("index"))
+    if row["locked"]:
+        conn.close()
+        flash("This round is locked — unlock it to change a row.")
+        return redirect(url_for("event_detail", eid=row["event_id"], round=row["round_id"]))
+    conn.execute("UPDATE entries SET is_reserve = ? WHERE id = ?", (0 if row["is_reserve"] else 1, eid))
+    conn.commit()
+    conn.close()
+    xml_export.export_all()
+    return redirect(url_for("event_detail", eid=row["event_id"], round=row["round_id"]) + f"#entry-{eid}")
 
 
 @app.route("/entries/<int:eid>/move/<direction>", methods=["POST"])
@@ -4003,6 +4044,9 @@ def import_finalize():
                 # numbered rows around them get removed; they were never
                 # part of that sequence.
                 "had_draw_number": entry["draw_number"] is not None,
+                # Re-ride stock ("RR" rows): flagged by the importer, or
+                # any un-numbered row that came in with nobody on it.
+                "reserve": bool(entry.get("reserve")) or (entry["draw_number"] is None and not name),
             })
 
         next_number = 1
@@ -4062,9 +4106,9 @@ def import_finalize():
                 entry_no = _free_entry_no(conn, round_id, competitor_id)
             conn.execute(
                 "INSERT INTO entries (round_id, competitor_id, draw_order, draw_number, draw_animal, status, "
-                "entry_no, partner_id) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+                "entry_no, partner_id, is_reserve) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
                 (round_id, competitor_id, next_draw_order, e["draw_number"], draw_animal, entry_no,
-                 partner_id if event_is_team else None),
+                 partner_id if event_is_team else None, 1 if e["reserve"] else 0),
             )
             next_draw_order += 1
             entries_created += 1

@@ -19,11 +19,10 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      # checkout@v5 runs on Node 24 (v4 was Node 20, which GitHub is
+      # retiring). No setup-python step: the packaging script only needs
+      # the standard library, and ubuntu-latest already has python3.
+      - uses: actions/checkout@v5
 
       - name: Check the tag matches VERSION
         run: |
@@ -41,7 +40,7 @@ jobs:
         run: git update-index --chmod=+x run.sh install.sh
 
       - name: Build rodeo-control.zip
-        run: python scripts/package_release.py --committed
+        run: python3 scripts/package_release.py --committed
 
       - name: Create the draft release
         env:

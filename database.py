@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS entries (
     pending_score REAL,
     status TEXT NOT NULL DEFAULT 'pending',
     re_ride_taken INTEGER NOT NULL DEFAULT 0,
+    is_reserve INTEGER NOT NULL DEFAULT 0,
     entry_no INTEGER NOT NULL DEFAULT 1,
     partner_id INTEGER,
     updated_at TEXT DEFAULT (datetime('now')),
@@ -301,6 +302,19 @@ def init_db():
     # rider. This flag is unused by anything yet; it's here so that
     # piece doesn't need its own migration later.
     entry_cols2 = [r["name"] for r in conn.execute("PRAGMA table_info(entries)")]
+    # Re-ride stock rows ("RR" in a draw: an animal with nobody on it yet).
+    # While nobody is put on it, the row doesn't hold up the round being
+    # complete (round money). Set on import, or by the RR button on the
+    # draw sheet. Older rodeos: a blank-name row with no draw number is
+    # exactly what an imported RR row looks like, so mark those.
+    if "is_reserve" not in entry_cols2:
+        conn.execute("ALTER TABLE entries ADD COLUMN is_reserve INTEGER NOT NULL DEFAULT 0")
+        conn.execute(
+            """UPDATE entries SET is_reserve = 1
+               WHERE draw_number IS NULL AND score_value IS NULL
+                 AND competitor_id IN (SELECT id FROM competitors WHERE TRIM(COALESCE(name, '')) = '')"""
+        )
+        entry_cols2.append("is_reserve")
     if "re_ride_taken" not in entry_cols2:
         conn.execute("ALTER TABLE entries ADD COLUMN re_ride_taken INTEGER NOT NULL DEFAULT 0")
         # Backfill from the event NAME, not from any competitor's partner

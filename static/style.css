@@ -48,10 +48,10 @@
 }
 /* Bundled (not Google Fonts) so it looks the same with no internet at
    the arena. Same OFL-licensed files JudgeDesk ships. */
-@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-display: swap; }
-@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: swap; }
-@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-800-normal.woff2") format("woff2"); font-weight: 800; font-display: swap; }
-@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-900-normal.woff2") format("woff2"); font-weight: 900; font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-800-normal.woff2") format("woff2"); font-weight: 800; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-latin-900-normal.woff2") format("woff2"); font-weight: 900; font-display: block; }
 * { box-sizing: border-box; }
 body {
   font-family: var(--font-system);
@@ -1196,3 +1196,18 @@ tr.row-just-added td { background: rgba(77, 124, 254, .14); transition: backgrou
 .cf-own { display: block; margin: 4px 0; }
 .cf-preview-pick { display: inline-flex; align-items: center; gap: 8px; }
 .cf-preview-pick select { width: auto; }
+
+/* Re-ride stock rows (RR). The RR button sits beside the delete button;
+   lit orange when the row is re-ride stock. */
+.row-end-actions { white-space: nowrap; }
+.row-end-actions form { display: inline-block; vertical-align: middle; margin: 0; }
+:where(table.list, .scoring-table) :where(form) button.rr-toggle {
+  padding: 2px 6px; font-family: var(--font-display); font-weight: 800; font-size: 0.85em;
+  letter-spacing: 1px; color: var(--color-text-muted); background: transparent;
+  border: 1px solid var(--color-border-strong);
+}
+:where(table.list, .scoring-table) :where(form) button.rr-toggle.on {
+  background: var(--color-warning-solid); border-color: var(--color-warning-solid); color: #2a1400;
+}
+.rr-label { font-family: var(--font-display); font-weight: 800; letter-spacing: 1px; color: var(--color-warning-solid); }
+tr.reserve-row td { background-image: linear-gradient(rgba(255,140,26,0.05), rgba(255,140,26,0.05)); }

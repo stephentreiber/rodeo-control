@@ -109,6 +109,7 @@
     <button type="button" id="cp-next" class="cp-nav-btn">Next →</button>
   </div>
 </div>
+<div id="contestant-panel-spacer" aria-hidden="true"></div>
 {% endif %}
 
 {% if rounds %}
@@ -126,7 +127,7 @@
     <th>Score</th><th class="col-narrow">Who's Up</th><th class="col-narrow"></th>
   </tr>
   {% for e in entries %}
-  <tr class="row-{{ e.status }} {{ 'live' if e.id == whos_up_entry_id }} {{ 'draggable-row' if current_round_key != 'all' }}" data-entry-id="{{ e.id }}">
+  <tr id="entry-{{ e.id }}" class="row-{{ e.status }} {{ 'live' if e.id == whos_up_entry_id }} {{ 'draggable-row' if current_round_key != 'all' }} {{ 'reserve-row' if e.is_reserve }}" data-entry-id="{{ e.id }}">
     <td class="col-narrow">
       <span class="row-num">{{ loop.index }}</span>
       {% if current_round_key != 'all' %}
@@ -135,7 +136,7 @@
       <form style="display:inline" method="post" action="{{ url_for('move_entry', eid=e.id, direction='down') }}"><button class="tiny" type="submit">↓</button></form>
       {% endif %}
     </td>
-    <td class="col-narrow">{{ e.draw_number if e.draw_number is not none else '' }}</td>
+    <td class="col-narrow">{% if e.is_reserve and e.draw_number is none %}<span class="rr-label" title="Re-ride stock">RR</span>{% else %}{{ e.draw_number if e.draw_number is not none else '' }}{% endif %}</td>
     {% if current_round_key == 'all' %}<td>{{ e.round_name }}</td>{% endif %}
     <td class="editable-cell">
       <input type="text" class="edit-field name-field" value="{{ e.name }}" {{ 'disabled' if e.round_locked }}
@@ -250,8 +251,14 @@
         <button type="button" class="set-whos-up-btn" data-entry-id="{{ e.id }}">Set Who's Up</button>
       {% endif %}
     </td>
-    <td class="col-narrow">
+    <td class="col-narrow row-end-actions">
       {% if not e.round_locked %}
+      {# Re-ride stock: while nobody is on it, this row doesn't hold up the
+         round being complete (round money). Imported RR rows come in marked. #}
+      <form method="post" action="{{ url_for('toggle_reserve', eid=e.id) }}">
+        <button class="rr-toggle {{ 'on' if e.is_reserve }}" type="submit"
+                title="{{ 'Re-ride stock: this row won\'t hold up the round until a rider is put on it. Click to make it a normal row.' if e.is_reserve else 'Mark as re-ride stock: it won\'t hold up the round (round money) until a rider is put on it.' }}">RR</button>
+      </form>
       <form method="post" action="{{ url_for('remove_entry', eid=e.id) }}" onsubmit="return confirm('Remove from draw?');">
         <button class="icon-btn" type="submit" title="Remove from draw">🗑</button>
       </form>
@@ -2275,26 +2282,76 @@ document.addEventListener('click', function(e) {
 
 // Pinned Who's Up panel: compact once it's stuck under the tabs, full
 // size again back at the top (see .contestant-panel.is-compact in
-// style.css). The sentinel sits just above the panel, so its position
-// doesn't move when the panel changes height -- no flicker at the edge.
+// style.css).
+// No jitter at the edge: when the panel shrinks, a spacer right after it
+// takes up the height it gave back, so nothing below it moves and the
+// page height stays the same. Without it the browser shifted the scroll
+// position to keep the rows still, which pushed the panel back over the
+// edge, which grew it again -- the up-and-down shake. A few pixels of
+// slack each way (SLACK) stop it flipping on tiny scroll changes too.
 // Also keeps rows from hiding underneath the panel when Enter moves
 // focus down the draw (scroll-padding-top).
 (function() {
   const panel = document.getElementById('contestant-panel');
   const sentinel = document.getElementById('contestant-panel-sentinel');
-  if (!panel || !sentinel) return;
+  const spacer = document.getElementById('contestant-panel-spacer');
+  if (!panel || !sentinel || !spacer) return;
+  const SLACK = 8;
+  // Turn off the browser's scroll anchoring on this page. When the panel
+  // changed size it "corrected" the scroll position (straight back to the
+  // top), which un-pinned the panel, which grew it again -- the shake.
+  // The spacer below does that job instead, without moving the scroll.
+  document.documentElement.style.overflowAnchor = 'none';
+  let pinned = false;
+  let fullHeight = 0;
   function offset() {
     return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sticky-offset')) || 0;
   }
+  // Height including top/bottom margins (the compact strip's differ).
+  function outerHeight() {
+    const cs = getComputedStyle(panel);
+    return panel.offsetHeight + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom);
+  }
+  // `fix` makes up for margins that stop collapsing once the spacer has
+  // a height (the table's top margin then stacks with the panel's).
+  let fix = 0;
+  function setSpacer() {
+    spacer.style.height = pinned ? Math.max(0, fullHeight - outerHeight() + fix) + 'px' : '0px';
+  }
   function update() {
-    const pinned = panel.style.display !== 'none' && sentinel.getBoundingClientRect().top < offset() - 4;
-    panel.classList.toggle('is-compact', pinned);
-    const extra = panel.style.display !== 'none' ? panel.offsetHeight : 0;
-    document.documentElement.style.scrollPaddingTop = (offset() + (pinned ? extra : 0) + 12) + 'px';
+    const shown = panel.style.display !== 'none';
+    const top = sentinel.getBoundingClientRect().top;
+    const edge = offset();
+    let want = pinned;
+    if (!shown) want = false;
+    else if (!pinned && top < edge - SLACK) want = true;
+    else if (pinned && top > edge + SLACK) want = false;
+    if (want !== pinned) {
+      const next = spacer.nextElementSibling;
+      const before = next ? next.getBoundingClientRect().top : 0;
+      if (want) fullHeight = outerHeight();   // measured while still full size
+      pinned = want;
+      panel.classList.toggle('is-compact', pinned);
+      fix = 0;
+      setSpacer();
+      if (pinned && next) {
+        fix = before - next.getBoundingClientRect().top;
+      }
+    }
+    setSpacer();
+    document.documentElement.style.scrollPaddingTop =
+      (edge + (pinned && shown ? panel.offsetHeight : 0) + 12) + 'px';
   }
   window.addEventListener('scroll', update, { passive: true });
-  window.addEventListener('resize', update);
+  window.addEventListener('resize', () => {
+    // Window size changes the full panel's height: re-measure it.
+    if (pinned) { panel.classList.remove('is-compact'); fullHeight = outerHeight(); panel.classList.add('is-compact'); }
+    update();
+  });
   window.addEventListener('load', update);
+  // The panel's contents change on the live poll (a new rider, a longer
+  // name): keep the spacer matching so the rows below still don't move.
+  if (window.ResizeObserver) new ResizeObserver(setSpacer).observe(panel);
   update();
 })();
 </script>

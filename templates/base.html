@@ -3,7 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <title>{{ rodeo_name }} — Rodeo Control</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{# Fetch the display font before the CSS asks for it, so a new page (e.g.
+   switching rounds) never draws a frame in the fallback font first. #}
+{% for w in (700, 800, 900) %}<link rel="preload" href="{{ url_for('static', filename='fonts/barlow-condensed-latin-%d-normal.woff2' % w) }}" as="font" type="font/woff2" crossorigin>
+{% endfor %}<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 <style>
   /* Per-installation theme override -- picked from Settings > Appearance
      (see THEME_PRESETS in app.py). Comes after the stylesheet link so it
@@ -114,7 +117,7 @@
   {% endwith %}
   {% block content %}{% endblock %}
 </main>
-<footer class="build-stamp">Build 2026-12-10-j</footer>
+<footer class="build-stamp">Build 2026-12-14-c</footer>
 
 <a href="#top" id="back-to-top" class="back-to-top" title="Back to top">↑</a>
 

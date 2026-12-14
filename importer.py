@@ -209,6 +209,7 @@ def _parse_draw_rows(rows):
                         "hometown": "",
                         "draw_animal": draw_animal,
                         "partner": "",
+                        "reserve": True,
                     }
                 )
             last_entry = None
@@ -391,7 +392,8 @@ def parse_draw_table(rows):
         team = guess_is_team_event(event_name)
         if draw.upper() == "RR" or (not name and stock):
             rnd["entries"].append({"draw_number": None, "name": "", "hometown": "",
-                                   "draw_animal": "" if team else format_draw_animal(stock), "partner": ""})
+                                   "draw_animal": "" if team else format_draw_animal(stock), "partner": "",
+                                   "reserve": True})
             continue
         if not name:
             warnings.append(f"Skipped a row with no name: {vals!r}")
@@ -495,7 +497,8 @@ def parse_day_sheet(wb):
                     rounds.append(rnd)
                 if is_rerides:
                     rnd["entries"].append({"draw_number": None, "name": "", "hometown": "",
-                                           "draw_animal": format_draw_animal(animal), "partner": ""})
+                                           "draw_animal": format_draw_animal(animal), "partner": "",
+                                           "reserve": True})
                 else:
                     rnd["entries"].append({"draw_number": int(num), "name": format_name(name),
                                            "hometown": fix_hometown(home), "draw_animal": format_draw_animal(animal),
